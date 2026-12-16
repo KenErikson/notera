@@ -1,0 +1,15 @@
+<!doctype html>
+<title>Notera</title>
+<h1>My scores</h1>
+{% if error("score") %}<p role="alert">{{ error("score") }}</p>{% endif %}
+<form method="post" action="/scores" enctype="multipart/form-data">
+  {{ csrf_field() }}
+  <label>MusicXML <input type="file" name="score" accept=".musicxml" required></label>
+  <button>Upload</button>
+</form>
+<ul>
+  {% for score in scores %}
+  <li><a href="/scores/{{ score.id }}">Download score {{ score.id }}</a></li>
+  {% endfor %}
+</ul>
+<form method="post" action="/logout">{{ csrf_field() }}<button>Sign out</button></form>

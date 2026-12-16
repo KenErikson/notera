@@ -1,0 +1,16 @@
+[package]
+name = "notera-web-trial"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = { version = "=0.4.0", default-features = false, features = ["minijinja", "database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[profile.dev]
+debug = false
