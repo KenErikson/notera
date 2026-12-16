@@ -1,0 +1,44 @@
+{% extends "base" %}
+{% block actions %}
+<form method="post" action="/logout">{{ csrf_field() }}<button>Sign out</button></form>
+{% endblock %}
+{% block content %}
+{% macro metadata(piece) %}
+  {{ csrf_field() }}
+  <label>Title<input name="title" maxlength="200" value="{{ piece.title }}" required></label>
+  <label>Composer<input name="composer" maxlength="200" value="{{ piece.composer }}"></label>
+  <label>Collection<input name="collection" maxlength="200" value="{{ piece.collection }}"></label>
+  <button>Save</button>
+{% endmacro %}
+<h1>My scores</h1>
+<form action="/">
+  <label>Search by title, composer or collection<input name="q" type="search" value="{{ q }}"></label>
+  <button>Search</button>{% if q %}<a href="/">Clear</a>{% endif %}
+</form>
+{% if errors %}<p role="alert">Check the piece details and attach a PDF or MusicXML file up to 10 MiB. {{ error("score") }}</p>{% endif %}
+<details {% if not pieces and not q %}open{% endif %}>
+  <summary>Add a piece</summary>
+  <form method="post" action="/pieces">{{ metadata({"title":"","composer":"","collection":""}) }}</form>
+</details>
+{% for piece in pieces %}
+<article id="piece-{{ piece.id }}">
+  <div class="row"><h2>{{ piece.title }}</h2><small>{{ piece.collection }}</small></div>
+  {{ piece.composer }}
+  <details><summary>Edit details</summary>
+    <form method="post" action="/pieces/{{ piece.id }}">{{ metadata(piece) }}</form>
+  </details>
+  <ul>
+    {% for score in scores if score.piece_id == piece.id %}
+    <li class="row"><a href="/scores/{{ score.id }}" download>{{ score.filename }}</a><small>{{ score.status }}</small></li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="/pieces/{{ piece.id }}/scores" enctype="multipart/form-data">
+    {{ csrf_field() }}
+    <label>PDF or MusicXML · up to 10 MiB<input type="file" name="score" accept=".musicxml,.pdf" required></label>
+    <button>Attach original</button>
+  </form>
+</article>
+{% else %}
+<p>{% if q %}No pieces found.{% else %}Save a piece to attach its first file.{% endif %}</p>
+{% endfor %}
+{% endblock %}

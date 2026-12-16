@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notera · Music library</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f7f5ef;color:#1c3133;font:1rem/1.5 system-ui;margin:0 auto;padding:2rem 5%;max-width:68rem}
+header,form,.row{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{padding-bottom:1rem;border-bottom:1px solid #ccc9ba}
+strong,h1,h2{font:normal 2rem Georgia,serif;margin:0}
+h1{font-size:clamp(2rem,6vw,3.8rem);margin:2rem 0 1rem}
+h2{font-size:1.55rem}
+article,details{background:white;border:1px solid #dfded6;border-radius:.65rem;margin:1rem 0;padding:1.2rem;overflow-wrap:anywhere}
+article:target{border-color:#166359}
+input,button{font:inherit;padding:.6rem .8rem;border:1px solid #b2bfbb;border-radius:.4rem;max-width:100%;min-width:0}
+label{display:grid;gap:.25rem;flex:1;min-width:min(100%,12rem)}
+form{align-items:end}
+button{color:white;background:#12554b;cursor:pointer}
+a,summary{color:#12554b;cursor:pointer;font-weight:600}
+details[open] summary{margin-bottom:1rem}
+small{color:#556466}
+ul{padding:0;list-style:none}
+li{padding:.75rem 0;border-top:1px solid #e8e7df}
+[role=alert]{color:#932f19}
+</style>
+<header><strong>Notera</strong>{% block actions %}{% endblock %}</header>
+<main>{% block content %}{% endblock %}</main>
+</html>

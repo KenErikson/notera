@@ -1,0 +1,36 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:?Set APP_KEY}
+      APP_URL: https://${NOTERA_DOMAIN:?Set NOTERA_DOMAIN}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8000"
+      DB_CONNECTION: sqlite
+      DATABASE_URL: sqlite://storage/app/database.sqlite?mode=rwc
+      SESSION_DRIVER: database
+      SESSION_LIFETIME: "120"
+      SESSION_SECURE_COOKIE: "true"
+      CACHE_STORE: memory
+      QUEUE_CONNECTION: sync
+      FILESYSTEM_DISK: local
+    volumes:
+      - library:/app/storage
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    environment:
+      NOTERA_DOMAIN: ${NOTERA_DOMAIN:?Set NOTERA_DOMAIN}
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+volumes:
+  library:
+  certificates:
