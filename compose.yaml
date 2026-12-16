@@ -6,14 +6,13 @@ services:
       APP_ENV: production
       APP_DEBUG: "false"
       APP_KEY: ${APP_KEY:?Set APP_KEY}
-      APP_URL: https://${NOTERA_DOMAIN:?Set NOTERA_DOMAIN}
+      APP_URL: ${NOTERA_LAN_URL:-https://${NOTERA_DOMAIN:?Set NOTERA_DOMAIN or NOTERA_LAN_URL}}
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "8000"
       DB_CONNECTION: sqlite
       DATABASE_URL: sqlite://storage/app/database.sqlite?mode=rwc
       SESSION_DRIVER: database
       SESSION_LIFETIME: "120"
-      SESSION_SECURE_COOKIE: "true"
       CACHE_STORE: memory
       QUEUE_CONNECTION: sync
       FILESYSTEM_DISK: local

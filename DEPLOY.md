@@ -1,6 +1,6 @@
 # Single-host Docker Compose evaluation
 
-Use a private evaluation host with Docker Compose v2 and persistent disk. Cloudflare terminates HTTPS. Compose serves HTTP on port 8000 and keeps secure session cookies for the public site. The app runs as UID 10001, applies pending SQLite migrations on startup and stores the database and originals in the same named volume. Run one app instance.
+Use a private evaluation host with Docker Compose v2 and persistent disk. In tunnel mode Cloudflare terminates HTTPS. Compose serves HTTP on port 8000 and keeps secure session cookies for the public site. The app runs as UID 10001, applies pending SQLite migrations on startup and stores the database and originals in the same named volume. Run one app instance.
 
 ## Verify locally
 
@@ -13,6 +13,14 @@ Use a fresh deployment directory with a stable Compose project name. Set these v
 - `APP_KEY` is a new key generated with `printf 'base64:'; openssl rand -base64 32`.
 - `NOTERA_DOMAIN` is the bare hostname, with no scheme or path.
 - `HTTP_BIND` defaults to `0.0.0.0:8000` on all IPv4 interfaces. Set it to `127.0.0.1:8000` for host-only access.
+
+### Direct LAN testing
+
+Set `NOTERA_LAN_URL=http://192.168.10.110:8000` in .env, substituting the exact address you open in your browser. Run `docker compose up -d`. Laravel uses that host for request validation and permits HTTP session cookies. Only use this on a trusted LAN because credentials and cookies travel in plaintext.
+
+### Cloudflare Tunnel
+
+Remove `NOTERA_LAN_URL` from .env and run `docker compose up -d` to restore hostname validation for `NOTERA_DOMAIN` and HTTPS-only cookies. The two modes are mutually exclusive.
 
 Configure a [Cloudflare Tunnel HTTP service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/) for the public hostname. Use the Docker host's HTTP address as the service URL, for example `http://192.168.10.110:8000`. Preserve the public Host header. Test from the connector with `curl -fsS -H 'Host: notera.erikson.fi' http://192.168.10.110:8000/login`, substituting your own hostname and address.
 

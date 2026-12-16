@@ -7,7 +7,8 @@ export NOTERA_DOMAIN=localhost HTTP_BIND=127.0.0.1:19082
 export APP_KEY="base64:$(openssl rand -base64 32)"
 export COMPOSE_PROJECT_NAME="notera-check-${work##*.}"
 COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME,,}
-base=http://localhost:19082
+base=http://127.0.0.1:19082
+export NOTERA_LAN_URL="$base"
 fixture=fixtures/rehearsal.pdf
 cleanup() {
     docker compose down -v
@@ -35,6 +36,8 @@ docker compose build app
 start
 export NOTERA_EMAIL=test@example.com NOTERA_PASSWORD="$(openssl rand -hex 18)"
 docker compose exec -T -e NOTERA_EMAIL -e NOTERA_PASSWORD app notera db:seed --force
+test "$(curl -s -o /dev/null -w '%{redirect_url}' "$base/")" = "$base/login"
+test "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: unrelated.invalid" "$base/")" = 400
 request /login >"$work/login"
 request /login -d "_token=$(token login)&email=$NOTERA_EMAIL&password=$NOTERA_PASSWORD"
 request / >"$work/library"
