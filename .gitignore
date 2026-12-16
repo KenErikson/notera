@@ -26,3 +26,5 @@ rustc-ice-*.txt
 /.env
 /storage/
 /library*.tar
+
+/notera-lan-root.crt

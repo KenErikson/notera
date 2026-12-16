@@ -3,30 +3,29 @@
 set -euo pipefail
 umask 077
 work=$(mktemp -d)
-export NOTERA_DOMAIN=localhost HTTP_BIND=127.0.0.1:19082 HTTPS_BIND=127.0.0.1:19445
+export NOTERA_DOMAIN=localhost HTTP_BIND=127.0.0.1:19082
 export APP_KEY="base64:$(openssl rand -base64 32)"
 export COMPOSE_PROJECT_NAME="notera-check-${work##*.}"
 COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME,,}
-base=https://localhost:19445
+base=http://localhost:19082
 fixture=fixtures/rehearsal.pdf
 cleanup() {
     docker compose down -v
-    rm -f "$work"/{login,library,backup.tar,cookies,download,ca.pem}
+    rm -f "$work"/{login,library,backup.tar,cookies,download}
     rmdir "$work"
 }
 trap cleanup EXIT
 start() {
     docker compose up -d --no-build
     for attempt in {1..60}; do
-        if docker compose exec -T https cat /data/caddy/pki/authorities/local/root.crt >"$work/ca.pem" 2>/dev/null &&
-            curl --cacert "$work/ca.pem" -fs "$base/login" >/dev/null; then return; fi
+        if curl -fs "$base/login" >/dev/null; then return; fi
         sleep 1
     done
     docker compose logs
     exit 1
 }
 request() {
-    curl -fsS --cacert "$work/ca.pem" -b "$work/cookies" -c "$work/cookies" "$base$1" "${@:2}"
+    curl -fsS -b "$work/cookies" -c "$work/cookies" "$base$1" "${@:2}"
 }
 token() {
     sed -n 's/.*name="_token" value="\([^"]*\)".*/\1/p' "$work/$1" | head -1
@@ -52,4 +51,4 @@ request '/?q=winter' >"$work/library"
 grep -q Etude "$work/library"
 request /scores/1 >"$work/download"
 cmp "$fixture" "$work/download"
-echo "HTTPS and Compose volume restore passed."
+echo "HTTP origin and Compose volume restore passed."

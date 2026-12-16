@@ -19,18 +19,7 @@ services:
       FILESYSTEM_DISK: local
     volumes:
       - library:/app/storage
-  https:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on: [app]
-    environment:
-      NOTERA_DOMAIN: ${NOTERA_DOMAIN:?Set NOTERA_DOMAIN}
     ports:
-      - "${HTTP_BIND:-80}:80"
-      - "${HTTPS_BIND:-443}:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - certificates:/data
+      - "${HTTP_BIND:-0.0.0.0:8000}:8000"
 volumes:
   library:
-  certificates:

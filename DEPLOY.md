@@ -1,19 +1,22 @@
 # Single-host Docker Compose evaluation
 
-Use a private evaluation host with Docker Compose v2 and persistent disk. The app binds only to the Compose network. Caddy terminates HTTPS. The app runs as UID 10001, applies pending SQLite migrations on startup and stores the database and originals in the same named volume. Run one app instance.
+Use a private evaluation host with Docker Compose v2 and persistent disk. Cloudflare terminates HTTPS. Compose serves HTTP on port 8000 and keeps secure session cookies for the public site. The app runs as UID 10001, applies pending SQLite migrations on startup and stores the database and originals in the same named volume. Run one app instance.
 
 ## Verify locally
 
-Run `bash tests/compose.sh` from the repository root with Docker Compose v2, Bash, curl, tar and OpenSSL. It builds the release image, starts a disposable project on loopback ports 19082 and 19445, verifies HTTPS against the test Caddy CA, uploads a PDF, backs up the app volume, restores into a new volume and compares the download with the original. It removes the test containers and volumes on exit.
+Run `bash tests/compose.sh` from the repository root with Docker Compose v2, Bash, curl, tar and OpenSSL. It builds the release image, starts a disposable project on loopback port 19082, checks the HTTP origin, uploads a PDF, backs up the app volume, restores into a new volume and compares the download with the original. It removes the test containers and volumes on exit.
 
 ## Start
 
 Use a fresh deployment directory with a stable Compose project name. Set these variables in the host's secret store or an untracked, owner-readable .env file. Keep the same key across restarts and restores.
 
 - `APP_KEY` is a new key generated with `printf 'base64:'; openssl rand -base64 32`.
-- `NOTERA_DOMAIN` is the bare hostname, with no scheme or path. For automatic public certificates point its DNS to the host and make ports 80 and 443 reachable by Caddy.
+- `NOTERA_DOMAIN` is the bare hostname, with no scheme or path.
+- `HTTP_BIND` defaults to `0.0.0.0:8000` on all IPv4 interfaces. Set it to `127.0.0.1:8000` for host-only access.
 
-For a loopback-only evaluation use `NOTERA_DOMAIN=localhost`, `HTTP_BIND=127.0.0.1:8080` and `HTTPS_BIND=127.0.0.1:8443`. Visit https://localhost:8443 directly. Caddy uses a local certificate authority for localhost.
+Configure a [Cloudflare Tunnel HTTP service](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/) for the public hostname. Use the Docker host's HTTP address as the service URL, for example `http://192.168.10.110:8000`. Preserve the public Host header. Test from the connector with `curl -fsS -H 'Host: notera.erikson.fi' http://192.168.10.110:8000/login`, substituting your own hostname and address.
+
+The LAN hop carries plaintext. Use a trusted network and restrict the published port to the connector. Browse through the public HTTPS hostname. Remove any private DNS override pointing browsers directly at the Docker host. Shell exports override .env.
 
 ```bash
 docker compose config --quiet
