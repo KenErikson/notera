@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Notera pitch experiment</title>
+<style>.note {cursor:pointer} .selected {color:crimson; fill:crimson}</style>
+<p>Click the first C to change it to D. Reload to check the selection.</p>
+<output></output>
+<main></main>
+<script type="module">
+import init from './node_modules/verovio/dist/verovio-module.mjs'
+import {VerovioToolkit} from './node_modules/verovio/dist/verovio.mjs'
+const toolkit = new VerovioToolkit(await init())
+const {instance:{exports:rust}} = await WebAssembly.instantiateStreaming(fetch('pitch.wasm'))
+const name = location.search === '?large' ? 'large' : 'rehearsal'
+const original = await (await fetch('../../fixtures/' + name + '.musicxml')).text()
+const score = document.querySelector('main')
+let xml = original
+let selected = sessionStorage.getItem(name)
+
+function render(operation) {
+  const start = performance.now()
+  let index = 0
+  toolkit.setOptions({pageWidth: innerWidth * 2, scale: 50})
+  toolkit.loadData(xml.replaceAll('<note>', () => '<note id="n' + index++ + '">'))
+  score.innerHTML = toolkit.renderToSVG(1)
+  document.getElementById(selected)?.classList.add('selected')
+  score.getBoundingClientRect()
+  document.querySelector('output').textContent =
+    operation + ' ' + (performance.now() - start).toFixed(1) + ' ms'
+}
+
+function change(id, operation) {
+  const bytes = new TextEncoder().encode(original)
+  const buffer = new Uint8Array(rust.memory.buffer, rust.input(), bytes.length)
+  buffer.set(bytes)
+  if (!rust.change(bytes.length, Number(id.slice(1)))) return
+  xml = new TextDecoder().decode(buffer)
+  selected = id
+  sessionStorage.setItem(name, id)
+  render(operation)
+}
+score.onclick = event => {
+  const note = event.target.closest('.note')
+  if (note) change(note.id, 'edit')
+}
+window.onresize = () => render('resize')
+window.exportXml = () => xml
+if (selected) change(selected, 'reload')
+else render('initial')
+</script>
