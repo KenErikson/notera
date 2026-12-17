@@ -1,0 +1,158 @@
+use super::*;
+use laravel::db;
+use notera_music::Change;
+
+#[model]
+struct Revision {
+    pub id: u64,
+    pub score_id: u64,
+    pub parent_id: u64,
+    pub operation: String,
+    pub snapshot: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+pub fn routes(route: &mut Router) {
+    route.get("/scores/{id}/read", reader);
+    route.post("/scores/{id}/revisions", revise);
+    route.get("/scores/{id}/revisions/{version}", export);
+}
+
+async fn owned_score(user_id: u64, id: u64) -> laravel::Result<Score> {
+    Score::query()
+        .filter(Score::id.eq(id) & Score::user_id.eq(user_id))
+        .first_or_fail()
+        .await
+}
+
+async fn snapshot(score: &Score, version: u64) -> laravel::Result<String> {
+    if score.status != "MusicXML" {
+        return Err(laravel::abort(404));
+    }
+    if version == 0 {
+        let bytes = storage::disk("local")?.get(&score.path).await?;
+        return String::from_utf8(bytes.to_vec()).map_err(|_| laravel::abort(422));
+    }
+    let revision = Revision::query()
+        .filter(Revision::score_id.eq(score.id) & Revision::id.eq(version))
+        .first_or_fail()
+        .await?;
+    Ok(revision.snapshot)
+}
+
+async fn reader(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
+    let score = owned_score(user.id, id).await?;
+    let piece = owned_piece(user.id, score.piece_id).await?;
+    mark_recent(user.id, piece.id, Some(score.id)).await?;
+    let history = db::table("revisions")
+        .filter(db::col("score_id").eq(score.id))
+        .select(["id", "parent_id", "operation"])
+        .order_by(db::col("id").desc())
+        .get::<(u64, u64, String)>()
+        .await?;
+    let editable = if score.status == "MusicXML" {
+        let xml = snapshot(&score, score.active_revision).await?;
+        notera_music::editable(&xml)
+    } else {
+        false
+    };
+    Ok(view("reader", data! { score, piece, history, editable }))
+}
+
+async fn export(
+    user: Authenticated<User>,
+    Params((id, version)): Params<(u64, u64)>,
+) -> laravel::Result<Response> {
+    let score = owned_score(user.id, id).await?;
+    let xml = snapshot(&score, version).await?;
+    Ok((
+        [
+            ("content-type", "application/vnd.recordare.musicxml+xml"),
+            (
+                "content-disposition",
+                &format!("attachment; filename=score-{id}-v{version}.musicxml"),
+            ),
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+            ("content-security-policy", "default-src 'none'; sandbox"),
+        ],
+        xml,
+    )
+        .into_response())
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct Edit {
+    parent: u64,
+    operation: String,
+    interval: Option<i32>,
+    note: Option<usize>,
+}
+
+async fn revise(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+    Valid(form): Valid<Edit>,
+) -> laravel::Result<Response> {
+    let mut score = owned_score(user.id, id).await?;
+    let source = snapshot(&score, form.parent).await?;
+    let interval = form.interval.unwrap_or_default();
+    let command = match form.operation.as_str() {
+        "select" => None,
+        "transpose" => Some((
+            Change::Transpose(interval),
+            format!("Transpose {interval:+} semitones"),
+        )),
+        "pitch" => {
+            let index = form
+                .note
+                .filter(|&index| index < 100_000)
+                .ok_or_else(|| laravel::abort(422))?;
+            Some((
+                Change::Pitch {
+                    index,
+                    semitones: interval,
+                },
+                format!("Note {} {interval:+} semitone", index + 1),
+            ))
+        }
+        _ => return Err(laravel::abort(422)),
+    };
+    let edit = if let Some((change, operation)) = command {
+        match notera_music::edit(&source, change) {
+            Ok(xml) if xml.len() <= 10 * 1024 * 1024 => Some((operation, xml)),
+            Ok(_) => return Err(laravel::abort(413)),
+            Err(reason) => {
+                return Ok(
+                    (laravel::http::StatusCode::UNPROCESSABLE_ENTITY, reason).into_response()
+                );
+            }
+        }
+    } else {
+        None
+    };
+    laravel::db::transaction(async |_| {
+        let active = if let Some((operation, xml)) = edit {
+            let revision = create!(Revision {
+                score_id: id,
+                parent_id: form.parent,
+                operation: operation,
+                snapshot: xml,
+            })
+            .await?;
+            revision.id
+        } else {
+            form.parent
+        };
+        update!(score {
+            active_revision: active
+        })
+        .await?;
+        mark_recent(user.id, score.piece_id, Some(id)).await?;
+        Ok(())
+    })
+    .await?;
+    Ok(Redirect::to(format!("/scores/{id}/read")).into_response())
+}

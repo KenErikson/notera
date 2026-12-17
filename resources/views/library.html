@@ -3,42 +3,145 @@
 <form method="post" action="/logout">{{ csrf_field() }}<button>Sign out</button></form>
 {% endblock %}
 {% block content %}
-{% macro metadata(piece) %}
-  {{ csrf_field() }}
-  <label>Title<input name="title" maxlength="200" value="{{ piece.title }}" required></label>
-  <label>Composer<input name="composer" maxlength="200" value="{{ piece.composer }}"></label>
-  <label>Collection<input name="collection" maxlength="200" value="{{ piece.collection }}"></label>
-  <button>Save</button>
-{% endmacro %}
-<h1>My scores</h1>
-<form action="/">
-  <label>Search by title, composer or collection<input name="q" type="search" value="{{ q }}"></label>
-  <button>Search</button>{% if q %}<a href="/">Clear</a>{% endif %}
-</form>
-{% if errors %}<p role="alert">Check the piece details and attach a PDF or MusicXML file up to 10 MiB. {{ error("score") }}</p>{% endif %}
-<details {% if not pieces and not q %}open{% endif %}>
-  <summary>Add a piece</summary>
-  <form method="post" action="/pieces">{{ metadata({"title":"","composer":"","collection":""}) }}</form>
-</details>
-{% for piece in pieces %}
-<article id="piece-{{ piece.id }}">
-  <div class="row"><h2>{{ piece.title }}</h2><small>{{ piece.collection }}</small></div>
-  {{ piece.composer }}
-  <details><summary>Edit details</summary>
-    <form method="post" action="/pieces/{{ piece.id }}">{{ metadata(piece) }}</form>
-  </details>
-  <ul>
-    {% for score in scores if score.piece_id == piece.id %}
-    <li class="row"><a href="/scores/{{ score.id }}" download>{{ score.filename }}</a><small>{{ score.status }}</small></li>
-    {% endfor %}
-  </ul>
-  <form method="post" action="/pieces/{{ piece.id }}/scores" enctype="multipart/form-data">
+<div class="row heading">
+  <h1>My scores</h1>
+  <div class="actions">
+    <a href="#discover" id="browse">Public scores</a>
+    <button id="upload-toggle" aria-controls="upload">+ Upload</button>
+  </div>
+</div>
+{% if errors %}<p role="alert">Check your entry. {{ error("tags") }} {{ error("score") }} {{ error("title") }}</p>{% endif %}
+{% if not primary and not q and not tag %}
+<p>Start with a <a href="/demo">four-bar practice piece</a>, browse public scores or upload your own.</p>
+{% endif %}
+<article id="upload" {% if primary and not errors %}hidden{% endif %}>
+  <form method="post" action="/scores" enctype="multipart/form-data">
     {{ csrf_field() }}
-    <label>PDF or MusicXML · up to 10 MiB<input type="file" name="score" accept=".musicxml,.pdf" required></label>
-    <button>Attach original</button>
+    <label>PDF or MusicXML · up to 10 MiB
+      <input id="new-score" type="file" name="score" accept=".musicxml,.pdf" required>
+    </label>
+    <label>Title<input id="new-title" name="title" maxlength="200" placeholder="From filename"></label>
+    <label>Tags<input name="tags" maxlength="500" placeholder="Comma-separated"></label>
+    <button>Upload</button>
   </form>
 </article>
+<script>
+const upload = document.getElementById("upload");
+const toggle = document.getElementById("upload-toggle");
+toggle.setAttribute("aria-expanded", !upload.hidden);
+toggle.onclick = () => {
+  upload.hidden = !upload.hidden;
+  toggle.setAttribute("aria-expanded", !upload.hidden);
+  if (!upload.hidden) document.getElementById("new-score").focus();
+};
+const scoreFile = document.getElementById("new-score");
+const scoreTitle = document.getElementById("new-title");
+let suggestedTitle = "";
+scoreFile.addEventListener("change", () => {
+  const name = scoreFile.files[0]?.name || "";
+  const useSuggestion = !scoreTitle.value.trim() || scoreTitle.value === suggestedTitle;
+  suggestedTitle = name.replace(/\.(pdf|musicxml)$/i, "").trim().slice(0, 200);
+  if (useSuggestion) scoreTitle.value = suggestedTitle;
+});
+</script>
+{% if recent and not q and not tag %}
+<section aria-label="Recent scores">
+  <h2>Recent</h2>
+  <div class="recent">
+    {% for item in recent %}
+    <a data-piece="#piece-{{ item.id }}" href="{% if primary[item.id|string] %}/scores/{{ primary[item.id|string] }}/read{% else %}#piece-{{ item.id }}{% endif %}">{{ item.title }}</a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+<section id="discover" hidden>
+  <div class="row"><h2>Public scores</h2><a href="#" id="close-catalog">Close</a></div>
+  <p>Search the <a href="https://github.com/OpenScore/Lieder" target="_blank" rel="noreferrer">OpenScore Lieder</a> collection of songs for voice and piano. Opening a score downloads it from GitHub.</p>
+  <label>Composer or title<input type="search" id="catalog-search" placeholder="Try Schubert or Clara Schumann"></label>
+  <small id="matches" role="status">Loading…</small>
+  <ul id="results"></ul>
+</section>
+<form action="/" id="search">
+  {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+  <label><input aria-label="Search scores" placeholder="Search titles, files or tags" name="q" type="search" value="{{ q }}"></label>
+  <button>Search</button>{% if q or tag %}<a href="/">Clear</a>{% endif %}
+</form>
+{% if tags %}
+<nav class="tags" aria-label="Filter by tag">
+  <a href="/?q={{ q|urlencode }}" {% if not tag %}aria-current="true"{% endif %}>All</a>
+  {% for key in tags %}
+  <a href="/?tag={{ key|urlencode }}&amp;q={{ q|urlencode }}" {% if tag == key %}aria-current="true"{% endif %}>{{ tags[key] }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% for piece in pieces %}
+<article id="piece-{{ piece.id }}">
+  <div class="row">
+    <h2>{{ piece.title }}</h2>
+    {% if primary[piece.id|string] %}
+    <a class="open-score" href="/scores/{{ primary[piece.id|string] }}/read">Open score →</a>
+    {% endif %}
+  </div>
+  {% if piece.tags %}<small>{{ piece.tags }}</small>{% endif %}
+  <details><summary>Files &amp; details</summary>
+    <form method="post" action="/pieces/{{ piece.id }}">
+      {{ csrf_field() }}
+      <label>Title<input name="title" maxlength="200" value="{{ piece.title }}" required></label>
+      <label>Tags<input name="tags" maxlength="500" value="{{ piece.tags }}" placeholder="Comma-separated"></label>
+      <button>Save</button>
+    </form>
+    <form method="post" action="/pieces/{{ piece.id }}/scores" enctype="multipart/form-data">
+      {{ csrf_field() }}
+      <label>Additional PDF or MusicXML<input type="file" name="score" accept=".musicxml,.pdf" required></label>
+      <button>Attach</button>
+    </form>
+    <form method="post" action="/pieces/{{ piece.id }}/delete" data-confirm="Delete “{{ piece.title }}” and all its files permanently?">
+      {{ csrf_field() }}<button class="delete">Delete score</button>
+    </form>
+  <ul>
+    {% for score in scores[piece.id|string]|default([]) %}
+    <li class="row"><a href="/scores/{{ score.id }}" download>{{ score.filename }}</a>
+      {% if score.status in ["PDF","MusicXML"] %}
+      <a href="/scores/{{ score.id }}/read">Open {{ score.status }}</a>
+      {% endif %}
+      {% if score.status == "PDF" %}
+      <a href="/scores/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>
+      {% else %}<small>{{ score.status }}</small>{% endif %}
+      <form method="post" action="/scores/{{ score.id }}/delete" data-confirm="Delete only “{{ score.filename }}”? The score will stay in your library.">
+        {{ csrf_field() }}<button class="delete" aria-label="Delete file {{ score.filename }}">Delete file</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  </details>
+</article>
 {% else %}
-<p>{% if q %}No pieces found.{% else %}Save a piece to attach its first file.{% endif %}</p>
+{% if q or tag %}<p>No scores found.</p>{% endif %}
 {% endfor %}
+<script>
+document.addEventListener("submit", event => {
+  const message = event.target.dataset.confirm;
+  if (message && !window.confirm(message)) event.preventDefault();
+});
+const catalog = document.getElementById("discover");
+const catalogSearch = document.getElementById("catalog-search");
+async function showCatalog() {
+  catalog.hidden = location.hash !== "#discover";
+  if (catalog.hidden) return;
+  catalogSearch.focus();
+  if (catalog.dataset.loaded) return;
+  catalog.dataset.loaded = "true";
+  try {
+    const {searchCatalog} = await import("/catalog.js");
+    await searchCatalog(catalogSearch, document.getElementById("results"));
+  } catch {
+    document.getElementById("matches").textContent = "Could not load the catalog. Refresh to try again.";
+  }
+}
+window.addEventListener("hashchange", showCatalog);
+showCatalog();
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+</script>
 {% endblock %}

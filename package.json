@@ -1,0 +1,17 @@
+{
+  "name": "notera",
+  "private": true,
+  "scripts": {
+    "build": "node build-assets.mjs"
+  },
+  "dependencies": {
+    "@tonejs/midi": "2.0.28",
+    "dompurify": "3.5.1",
+    "fflate": "0.8.4",
+    "pdfjs-dist": "6.5.438",
+    "verovio": "6.4.1"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

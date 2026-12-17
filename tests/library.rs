@@ -105,7 +105,29 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .acting_as(&owner)
         .await
         .assert_see("scan.pdf")
+        .assert_see("/scores/2/preview")
         .assert_see("could not read MusicXML");
+    let preview = app.get("/scores/2/preview").acting_as(&owner).await;
+    preview
+        .assert_ok()
+        .assert_header("content-type", "application/pdf")
+        .assert_header("content-disposition", "inline")
+        .assert_header("cache-control", "private, no-store");
+    assert_eq!(
+        preview.bytes().as_ref(),
+        include_bytes!("../fixtures/rehearsal.pdf")
+    );
+    app.get("/scores/2/preview")
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.get("/scores/1/preview")
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+    app.get("/scores/2/preview")
+        .await
+        .assert_redirect_to("/login");
     app.post("/pieces/1")
         .acting_as(&other)
         .form([("title", "Stolen")])
@@ -195,5 +217,201 @@ async fn metadata_is_escaped_and_anonymous_writes_fail(app: Application) -> lara
         .assert_ok()
         .assert_see_html("Sonata &lt;study&gt;")
         .assert_dont_see_html("Sonata <study>");
+    Ok(())
+}
+
+#[laravel::test]
+async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let owner = create!(User {
+        email: "upload@example.com",
+        password: "example-password",
+    })
+    .await?;
+    app.post("/scores")
+        .acting_as(&owner)
+        .attach(
+            "score",
+            Attachment::from_data(
+                include_bytes!("../fixtures/rehearsal.pdf").as_slice(),
+                "Study No. 2.pdf",
+            ),
+        )
+        .await
+        .assert_redirect_to("/#piece-1");
+    app.post("/scores")
+        .acting_as(&owner)
+        .attach("score", Attachment::from_data(XML, "Rehearsal.musicxml"))
+        .await
+        .assert_redirect_to("/#piece-2");
+    app.get("/")
+        .acting_as(&owner)
+        .await
+        .assert_see_html("<h2>Study No. 2</h2>")
+        .assert_see_html("href=\"/scores/1/read\"")
+        .assert_see("Open score")
+        .assert_see_html("<h2>Rehearsal</h2>")
+        .assert_see("/scores/1/preview");
+    let other = create!(User {
+        email: "someone@example.com",
+        password: "example-password",
+    })
+    .await?;
+    for path in ["/pieces/1/delete", "/scores/1/delete"] {
+        app.post(path).acting_as(&other).await.assert_not_found();
+    }
+    app.post("/pieces/1")
+        .acting_as(&owner)
+        .form([("title", "Study"), ("tags", "Jazz, jazz, Piano")])
+        .await
+        .assert_redirect();
+    app.get("/?tag=jazz")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_see_html("<small>Jazz, Piano</small>")
+        .assert_dont_see("Rehearsal.musicxml");
+    app.post("/pieces/1")
+        .acting_as(&owner)
+        .form([("title", "Study"), ("tags", "")])
+        .await
+        .assert_redirect();
+    app.get("/").acting_as(&owner).await.assert_dont_see("Jazz");
+    app.get("/scores/2").acting_as(&owner).await.assert_ok();
+    let library = app.get("/").acting_as(&owner).await;
+    let html = std::str::from_utf8(library.bytes().as_ref()).unwrap();
+    assert!(html.find("#piece-2").unwrap() < html.find("#piece-1").unwrap());
+    app.post("/scores/2/delete")
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+    app.get("/scores/2")
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+    app.post("/pieces/1/delete")
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+    app.get("/scores/1")
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+    app.get("/")
+        .acting_as(&owner)
+        .await
+        .assert_dont_see("Study")
+        .assert_see("Rehearsal");
+    Ok(())
+}
+
+#[laravel::test]
+async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let owner = create!(User {
+        email: "melody@example.com",
+        password: "example-password"
+    })
+    .await?;
+    let other = create!(User {
+        email: "visitor@example.com",
+        password: "example-password"
+    })
+    .await?;
+    for user in [&owner, &other] {
+        app.post("/scores")
+            .acting_as(user)
+            .attach("score", Attachment::from_data(XML, "study.musicxml"))
+            .await
+            .assert_redirect();
+    }
+    let endpoint = "/scores/1/revisions";
+    let up = [
+        ("parent", "0"),
+        ("operation", "transpose"),
+        ("interval", "2"),
+    ];
+    app.post(endpoint)
+        .acting_as(&other)
+        .form(up)
+        .await
+        .assert_not_found();
+    app.post(endpoint)
+        .acting_as(&owner)
+        .form(up)
+        .await
+        .assert_redirect();
+    app.get("/scores/1/read")
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.get("/scores/1/revisions/1")
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.get("/scores/2/revisions/1")
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.post("/scores/2/revisions")
+        .acting_as(&other)
+        .form([("parent", "1"), ("operation", "select")])
+        .await
+        .assert_not_found();
+    app.post(endpoint)
+        .acting_as(&owner)
+        .form([("parent", "0"), ("operation", "select")])
+        .await
+        .assert_redirect();
+    app.post(endpoint)
+        .acting_as(&owner)
+        .form([
+            ("parent", "0"),
+            ("operation", "pitch"),
+            ("note", "0"),
+            ("interval", "1"),
+        ])
+        .await
+        .assert_redirect();
+    app.get("/scores/1/read")
+        .acting_as(&owner)
+        .await
+        .assert_see("v1 · Transpose")
+        .assert_see("v2 · Note");
+    app.get("/scores/1/revisions/1")
+        .acting_as(&owner)
+        .await
+        .assert_see_html("<fifths>2</fifths>");
+    app.get("/scores/1/revisions/2")
+        .acting_as(&owner)
+        .await
+        .assert_see_html("<step>C</step><alter>1</alter>");
+    app.post(endpoint)
+        .acting_as(&owner)
+        .form([
+            ("parent", "2"),
+            ("operation", "pitch"),
+            ("note", "4"),
+            ("interval", "1"),
+        ])
+        .await
+        .assert_status(422);
+    app.get("/scores/1/read")
+        .acting_as(&owner)
+        .await
+        .assert_see_html("data-source=\"/scores/1/revisions/2\"");
+    assert_eq!(
+        app.get("/scores/1")
+            .acting_as(&owner)
+            .await
+            .bytes()
+            .as_ref(),
+        XML
+    );
+    app.post("/scores/1/delete")
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+    assert_eq!(laravel::db::table("revisions").count().await?, 0);
     Ok(())
 }

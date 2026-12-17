@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% set brand = app_name if app_name and app_name != "Laravel" else "Notera" %}
+<title>{% if catalog_id %}OpenScore{% else %}{{ piece.title }}{% endif %} · {{ brand }}</title>
+<link rel="stylesheet" href="/reader.css">
+</head>
+{% if catalog_id %}
+<body data-catalog="{{ catalog_id }}" data-format="MusicXML">
+<header>
+  <a id="library" href="/{% if catalog_id != 'demo' %}#discover{% endif %}" aria-label="Back to library">← {{ brand }}</a>
+  <h1>OpenScore</h1>
+  <form method="post" action="/scores" id="save-public">
+    {{ csrf_field() }}
+    <button disabled>Save to library</button>
+  </form>
+</header>
+{% else %}
+<body data-source="/scores/{{ score.id }}{% if score.active_revision %}/revisions/{{ score.active_revision }}{% endif %}" data-format="{{ score.status }}">
+<header>
+  <a id="library" href="/#piece-{{ piece.id }}" aria-label="Back to library">← {{ brand }}</a>
+  <h1>{{ piece.title }}</h1>
+  <a href="/scores/{{ score.id }}" download>Original</a>
+</header>
+{% endif %}
+<nav aria-label="Score controls">
+  <div class="group">
+    <button id="prev" aria-label="Previous page" disabled>‹</button>
+    <output id="pages">– / –</output>
+    <button id="next" aria-label="Next page" disabled>›</button>
+  </div>
+  <div class="group">
+    <button id="smaller" aria-label="Zoom out">−</button>
+    <button id="fit" title="Reset zoom">Fit</button>
+    <button id="larger" aria-label="Zoom in">+</button>
+  </div>
+  <button id="practice" aria-expanded="false" aria-controls="practice-tools">Practice</button>
+  <button id="full">Full screen</button>
+  {% if not catalog_id and score.status == "PDF" %}
+  <a href="/scores/{{ score.id }}/preview" target="_blank" rel="noopener">Open PDF ↗</a>
+  {% else %}
+  <button id="print" disabled>Print</button>
+  {% endif %}
+  {% if not catalog_id and score.status == "MusicXML" %}
+    {% if editable or history %}
+    <button id="versions" aria-expanded="false" aria-controls="editor">Versions{% if score.active_revision %} · v{{ score.active_revision }}{% endif %}</button>
+    {% else %}<small title="Editing is limited to single concert-pitch melodies in complete 4/4 bars.">View only</small>{% endif %}
+  {% endif %}
+</nav>
+{% if not catalog_id and (editable or history) %}
+<section id="editor" hidden>
+  <form method="post" action="/scores/{{ score.id }}/revisions">
+    {{ csrf_field() }}
+    <label>Version
+      <select name="parent">
+        <option value="0">Original</option>
+        {% for version, parent, operation in history %}
+        <option value="{{ version }}" {% if version == score.active_revision %}selected{% endif %}>v{{ version }} · {{ operation }} · from {% if parent %}v{{ parent }}{% else %}original{% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button name="operation" value="select">Open</button>
+    <a href="/scores/{{ score.id }}/revisions/{{ score.active_revision }}" download>Export MusicXML</a>
+  </form>
+  {% if editable %}
+  <form method="post" action="/scores/{{ score.id }}/revisions">
+    {{ csrf_field() }}
+    <input type="hidden" name="parent" value="{{ score.active_revision }}">
+    <label>Transpose
+      <select name="interval">
+        {% for n in range(-12,13) if n != 0 %}
+        <option value="{{ n }}" {% if n == 2 %}selected{% endif %}>{% if n > 0 %}+{% endif %}{{ n }} semitones</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button name="operation" value="transpose">Save new version</button>
+  </form>
+  <form method="post" action="/scores/{{ score.id }}/revisions" id="pitch">
+    {{ csrf_field() }}
+    <input type="hidden" name="parent" value="{{ score.active_revision }}">
+    <input type="hidden" name="note">
+    <input type="hidden" name="operation" value="pitch">
+    <span id="selection">Select an untied note to correct its pitch.</span>
+    <button name="interval" value="-1" disabled>Lower ♭</button>
+    <button name="interval" value="1" disabled>Raise ♯</button>
+  </form>
+  {% endif %}
+  <div id="edit-error" role="alert"></div>
+</section>
+{% endif %}
+<div id="transport" hidden>
+  <button id="play">Play</button>
+  <button id="restart" aria-label="Restart" title="Restart">↺</button>
+  <input id="seek" type="range" min="0" step="0.01" value="0" aria-label="Playback position">
+  <output id="clock"></output>
+  <label>Speed <select id="speed">
+    {% for speed in [50, 60, 75, 90, 100, 110, 125, 150] %}
+    <option value="{{ speed }}" {% if speed == 100 %}selected{% endif %}>{{ speed }}%</option>
+    {% endfor %}
+  </select></label>
+</div>
+<section id="practice-tools" aria-label="Practice tools" hidden>
+  <div class="group" id="loop-tools" hidden>
+    <button id="loop-start">Set A</button>
+    <button id="loop-end" disabled>Set B</button>
+    <button id="clear-loop" disabled>Clear loop</button>
+    <output id="loop-state" aria-live="polite"></output>
+  </div>
+  <div class="group" id="metronome">
+    <button id="click-track" aria-pressed="false">Metronome</button>
+    <label><input id="bpm" type="number" min="30" max="240" value="80" step="1"> BPM</label>
+    <button id="tap">Tap tempo</button>
+  </div>
+</section>
+<p id="status" role="status">Opening score…</p>
+<main id="stage" tabindex="0" aria-label="Sheet music">
+  <div id="paper"></div>
+</main>
+<script type="module" src="/reader.js"></script>
+</body>
+</html>

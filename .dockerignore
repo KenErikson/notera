@@ -5,3 +5,11 @@
 !src/**
 !database/migrations/**
 !resources/views/**
+
+!package.json
+!package-lock.json
+!build-assets.mjs
+!public/**
+public/vendor/**
+!music/**
+!fixtures/rehearsal.musicxml

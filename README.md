@@ -2,13 +2,25 @@
 
 A private sheet music library built with Laravel Rust, MiniJinja and SQLite. See the [development plan](PLAN.md) and [technical experiments](experiments/README.md).
 
-The first version of step 3 supports operator-created accounts, sign-in and sign-out, editing title, composer and a single rehearsal collection label, and case-insensitive search across all three. Create a piece first, then attach any number of PDF or uncompressed MusicXML originals. Each file has a generated storage path and a SHA-256 checksum. Downloads retain the original filename.
+Upload a PDF or uncompressed MusicXML file to create a score. The title defaults to the filename without its extension. You can rename the score or attach additional files later. Each file has a generated storage path and a SHA-256 checksum. Downloads retain the original filename.
+
+Add comma-separated tags when uploading or editing a score. Choose a tag to filter the library. Recent lists the six scores most recently uploaded, edited, previewed or downloaded. Delete file removes a single attachment. Delete score removes the score and all its attachments.
+
+## Find and play a part
+
+- Open **Public scores** to search the locally indexed [OpenScore Lieder catalog](https://github.com/OpenScore/Lieder/tree/38c5db510224d9facdc4b08d741fc788cfb58ea8). Opening a result fetches the selected compressed score from GitHub in the browser. **Save to library** stores the extracted MusicXML with an OpenScore tag. The [four-bar study](/fixtures/rehearsal.musicxml) is also available at `/demo` without any external request.
+- **Open score** uses the last file opened for that piece. **Files & details** lets you choose another. Use the arrow keys, Page Up and Page Down, or swipe horizontally to turn pages. The reader remembers the page for the current browser session.
+- For MusicXML, press **Play** or Space, click a note to seek, and adjust playback speed. In **Practice**, set A, seek forward and set B to repeat a passage. The tap-tempo metronome runs independently. PDFs support the metronome and visual reading. Use **Open PDF** for the browser's print controls.
+- **Versions** supports single-voice, concert-pitch melodies in complete 4/4 measures with conventional keys and simple rhythms. Choose a semitone interval or select an untied note and raise or lower it. Reopen any version to branch from it. Version zero is the immutable upload. Each new snapshot and its active selection are saved together. Use **Export MusicXML** or **Print** for the current arrangement. Deleting a file also deletes its revisions.
+- Scores with multiple voices, repeats, transposing instruments or unsupported rhythms are read-only. Playback uses Verovio MIDI and synthesized tones. Engraving and playback can differ from the source application. Page layout adapts to the screen, and print uses A4.
 
 ## Run locally
 
-Use Rust 1.100.1 or compatible, a C compiler and Bash. From a fresh checkout run
+Use Rust 1.100.1 or compatible, a C compiler, Node.js 24, npm and Bash. From a fresh checkout run
 
 ```bash
+npm ci --ignore-scripts --omit=optional
+npm run build
 cargo build --locked --jobs 1
 mkdir -p storage/app public
 app=target/debug/notera
@@ -21,20 +33,26 @@ unset password
 "$app"
 ```
 
-Open [the library](http://127.0.0.1:8000). On subsequent runs start the binary only. Keep the generated key and storage directory. Use a separate database from the experiments.
+Open [the library](http://127.0.0.1:8000). On subsequent runs start the binary only. After an upgrade, rebuild assets and the binary and run `migrate` before restarting. Keep `resources/views` and `public` beside the app working directory. Keep the generated key and storage directory. Use a separate database from the experiments.
+
+For a trusted local preview only, `APP_ENV=local NOTERA_DEV_LOGIN_EMAIL=your-account@example.com target/debug/notera` signs in the named user on loopback requests to localhost. Leave this variable unset for hosted environments and reverse proxies.
 
 ## Verify
 
 ```bash
-cargo fmt --check
-cargo test --locked --jobs 1
+cargo fmt --all --check
+cargo test --workspace --locked --jobs 1
+rustup target add wasm32-unknown-unknown
+cargo build --locked -p notera-music --target wasm32-unknown-unknown
 bash smoke.sh
+npx playwright install chromium
+NOTERA_BROWSER_TEST=1 bash smoke.sh
 ```
 
-The [integration test](tests/library.rs) exercises two accounts, forbidden access by known ID, metadata edits, search, validation and original file retrieval. The [smoke test](smoke.sh) uses a debug build, an isolated directory under target, port 18047, curl, OpenSSL, tar and Python 3. It tests session expiry, CSRF, a stopped-server backup and restore, and a byte-for-byte comparison.
+The [integration test](tests/library.rs) exercises two accounts, forbidden access by known ID, metadata edits, search, validation and original file retrieval. The [smoke test](smoke.sh) uses a debug build, an isolated directory under target, port 18047, curl, OpenSSL, tar and Python 3. It tests session expiry, CSRF, a stopped-server backup and restore, two revision branches and original bytes. The browser option runs the reader against this disposable library. Set `CHROMIUM` to an existing executable to override Playwright’s default.
 
 ## Deployment and limits
 
 See [Docker Compose](DEPLOY.md) for private evaluation. There is no public registration. Account recovery and invitation delivery remain open. No external hosting is configured.
 
-Uploads are capped at 10 MiB per file. The PDF header check and bounded UTF-8 XML root check are preliminary. External resources are never fetched. Documents with unsupported XML can still be downloaded. All files are served as attachments. Isolated previews, automatic cleanup after an interrupted write and user-facing deletion remain open. Search currently loads the signed-in user's library in memory.
+Uploads are capped at 10 MiB per file. The PDF header check and bounded UTF-8 XML root check are preliminary. The MusicXML parser does not resolve external entities. The browser loads OpenScore files only on request. Documents with unsupported XML can still be downloaded. The View PDF link opens files with a recognized PDF header in the browser’s PDF viewer in a new tab. Browser settings may trigger a download instead. Filename links always download the original. Previews require the owner’s session and use the application origin. Separate-origin isolation and automatic cleanup after an interrupted write remain open. Search currently loads the signed-in user's library in memory.

@@ -1,4 +1,6 @@
+mod revisions;
 use laravel::auth::{Auth, Authenticatable, RememberToken};
+use laravel::axum::{Extension, extract::ConnectInfo, http::HeaderMap};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::{Password, PasswordHash};
 use laravel::http::UploadedFile;
@@ -8,6 +10,7 @@ use laravel::storage::{self, FileResponse};
 use laravel::time::Timestamp;
 use laravel::view::View;
 use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
 
 #[model]
 #[derive(Authenticatable)]
@@ -29,6 +32,9 @@ pub struct Piece {
     pub title: String,
     pub composer: String,
     pub collection: String,
+    pub tags: String,
+    pub activity: i64,
+    pub last_score_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -36,6 +42,7 @@ pub struct Piece {
 #[model]
 pub struct Score {
     pub piece_id: u64,
+    pub active_revision: u64,
     pub filename: String,
     pub checksum: String,
     pub status: String,
@@ -64,15 +71,43 @@ fn routes(route: &mut Router) {
     route.post("/login", login);
     route.post("/logout", logout);
     route.get("/", library);
+    route.get("/discover/{id}", discover);
+    route.get("/demo", demo);
+    route.post("/scores", upload_new);
     route.post("/pieces", add_piece);
     route.post("/pieces/{id}", edit_piece);
+    route.post("/pieces/{id}/delete", delete_piece);
+    route.post("/scores/{id}/delete", delete_file);
     route.post("/pieces/{id}/scores", upload);
+    revisions::routes(route);
     route.get("/scores/{id}", download);
+    route.get("/scores/{id}/preview", preview_pdf);
 }
 
 #[laravel::auth::page(login)]
-async fn login_form() -> View {
-    view("login", ())
+async fn login_form(
+    auth: Auth<User>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> laravel::Result<Response> {
+    let local_peer = peer.is_some_and(|Extension(ConnectInfo(addr))| addr.ip().is_loopback());
+    let local_host = headers
+        .get("host")
+        .and_then(|host| host.to_str().ok())
+        .and_then(|host| host.parse::<laravel::axum::http::uri::Authority>().ok())
+        .is_some_and(|host| matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]"));
+
+    if local_peer
+        && local_host
+        && std::env::var("APP_ENV").as_deref() == Ok("local")
+        && let Ok(email) = std::env::var("NOTERA_DEV_LOGIN_EMAIL")
+        && let Some(user) = User::query().filter(User::email.eq(email)).first().await?
+    {
+        auth.login(&user).await?;
+        return Ok(Redirect::to("/").into_response());
+    }
+
+    Ok(view("login", ()).into_response())
 }
 
 #[laravel::input]
@@ -98,6 +133,8 @@ async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
 struct Search {
     #[default]
     q: String,
+    #[default]
+    tag: String,
 }
 
 async fn library(user: Authenticated<User>, Query(search): Query<Search>) -> laravel::Result<View> {
@@ -107,16 +144,141 @@ async fn library(user: Authenticated<User>, Query(search): Query<Search>) -> lar
         .order_by(Piece::title.asc())
         .get()
         .await?;
-    pieces.retain(|p| {
-        [&p.title, &p.composer, &p.collection]
-            .iter()
-            .any(|field| field.to_lowercase().contains(&q))
-    });
-    let scores = Score::query()
+    let mut tags = std::collections::BTreeMap::new();
+    for piece in &pieces {
+        for tag in piece
+            .tags
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+        {
+            tags.entry(tag.to_lowercase())
+                .or_insert_with(|| tag.to_owned());
+        }
+    }
+    let mut scores = std::collections::BTreeMap::new();
+    for file in Score::query()
         .filter(Score::user_id.eq(user.id))
+        .order_by(Score::id.desc())
         .get()
-        .await?;
-    Ok(view("library", data! { pieces, scores, q => search.q }))
+        .await?
+    {
+        scores
+            .entry(file.piece_id)
+            .or_insert_with(Vec::new)
+            .push(file);
+    }
+    let tag = search.tag.to_lowercase();
+    let mut primary = std::collections::BTreeMap::new();
+    pieces.retain(|p| {
+        if !tag.is_empty() && !p.tags.split(',').any(|t| t.trim().to_lowercase() == tag) {
+            return false;
+        }
+        let files = scores.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+        let fields = [&p.title, &p.composer, &p.collection, &p.tags];
+        let matches = q.split_whitespace().all(|term| {
+            fields
+                .iter()
+                .any(|field| field.to_lowercase().contains(term))
+                || files
+                    .iter()
+                    .any(|file| file.filename.to_lowercase().contains(term))
+        });
+        if matches
+            && let Some(file) = files
+                .iter()
+                .filter(|file| matches!(file.status.as_str(), "MusicXML" | "PDF"))
+                .max_by_key(|file| {
+                    (
+                        Some(file.id) == p.last_score_id,
+                        file.status == "MusicXML",
+                        file.id,
+                    )
+                })
+        {
+            primary.insert(p.id, file.id);
+        }
+        matches
+    });
+    let mut recent: Vec<_> = pieces.iter().collect();
+    recent.sort_by_key(|p| std::cmp::Reverse((p.activity, p.id)));
+    recent.truncate(6);
+    Ok(view(
+        "library",
+        data! { recent, primary, pieces, scores, tags, tag, q => search.q },
+    ))
+}
+
+fn activity_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as i64
+}
+
+fn normalize_tags(input: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    input
+        .split(',')
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty() && seen.insert(tag.to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+async fn mark_recent(user_id: u64, id: u64, last_score: Option<u64>) -> laravel::Result<()> {
+    let mut piece = owned_piece(user_id, id).await?;
+    update!(piece {
+        activity: activity_now(),
+        last_score_id: last_score.or(piece.last_score_id),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn delete_piece(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Redirect> {
+    let paths = laravel::db::transaction(async |_| {
+        let piece = owned_piece(user.id, id).await?;
+        let files = Score::query()
+            .filter(Score::piece_id.eq(id) & Score::user_id.eq(user.id))
+            .get()
+            .await?;
+        let mut paths = Vec::new();
+        for file in files {
+            paths.push(file.path.clone());
+            file.delete().await?;
+        }
+        piece.delete().await?;
+        Ok(paths)
+    })
+    .await?;
+    for path in paths {
+        storage::disk("local")?.delete(&path).await?;
+    }
+    Ok(Redirect::to("/"))
+}
+
+async fn delete_file(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Redirect> {
+    let path = laravel::db::transaction(async |_| {
+        let file = Score::query()
+            .filter(Score::id.eq(id) & Score::user_id.eq(user.id))
+            .first_or_fail()
+            .await?;
+        let path = file.path.clone();
+        let piece_id = file.piece_id;
+        file.delete().await?;
+        mark_recent(user.id, piece_id, None).await?;
+        Ok(path)
+    })
+    .await?;
+    storage::disk("local")?.delete(&path).await?;
+    Ok(Redirect::to("/"))
 }
 
 #[laravel::input]
@@ -128,6 +290,8 @@ struct Metadata {
     composer: Option<String>,
     #[validate(max_length(200))]
     collection: Option<String>,
+    #[validate(max_length(500))]
+    tags: Option<String>,
 }
 
 async fn add_piece(
@@ -137,6 +301,9 @@ async fn add_piece(
     let piece = create!(Piece {
         user_id: user.id,
         title: form.title,
+        activity: activity_now(),
+        last_score_id: None::<u64>,
+        tags: normalize_tags(form.tags.as_deref().unwrap_or_default()),
         composer: form.composer.unwrap_or_default(),
         collection: form.collection.unwrap_or_default(),
     })
@@ -159,8 +326,10 @@ async fn edit_piece(
     let mut piece = owned_piece(user.id, id).await?;
     update!(piece {
         title: form.title,
-        composer: form.composer.unwrap_or_default(),
-        collection: form.collection.unwrap_or_default(),
+        activity: activity_now(),
+        tags: normalize_tags(form.tags.as_deref().unwrap_or_default()),
+        composer: form.composer.unwrap_or_else(|| piece.composer.clone()),
+        collection: form.collection.unwrap_or_else(|| piece.collection.clone()),
     })
     .await?;
     Ok(Redirect::to(format!("/#piece-{id}")))
@@ -174,24 +343,10 @@ fn inspect(filename: &str, bytes: &[u8]) -> &'static str {
             "Unrecognized PDF header"
         };
     }
-    let options = roxmltree::ParsingOptions {
-        nodes_limit: 100_000,
-        allow_dtd: false,
-        ..Default::default()
-    };
-    match std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|xml| roxmltree::Document::parse_with_options(xml, options).ok())
-    {
-        Some(doc)
-            if matches!(
-                doc.root_element().tag_name().name(),
-                "score-partwise" | "score-timewise"
-            ) =>
-        {
-            "MusicXML"
-        }
-        _ => "Stored, but could not read MusicXML",
+    if std::str::from_utf8(bytes).is_ok_and(notera_music::recognized) {
+        "MusicXML"
+    } else {
+        "Stored, but could not read MusicXML"
     }
 }
 
@@ -200,6 +355,17 @@ fn inspect(filename: &str, bytes: &[u8]) -> &'static str {
 struct Upload {
     #[validate(required, extensions("musicxml", "pdf"), max_kilobytes(10240))]
     score: UploadedFile,
+    #[validate(max_length(200))]
+    title: Option<String>,
+    #[validate(max_length(500))]
+    tags: Option<String>,
+}
+
+async fn upload_new(
+    user: Authenticated<User>,
+    Valid(form): Valid<Upload>,
+) -> laravel::Result<Redirect> {
+    save_score(user.id, None, form).await
 }
 
 async fn upload(
@@ -208,6 +374,14 @@ async fn upload(
     Valid(form): Valid<Upload>,
 ) -> laravel::Result<Redirect> {
     owned_piece(user.id, id).await?;
+    save_score(user.id, Some(id), form).await
+}
+
+async fn save_score(
+    user_id: u64,
+    piece_id: Option<u64>,
+    form: Upload,
+) -> laravel::Result<Redirect> {
     let filename = form
         .score
         .client_name()
@@ -219,20 +393,88 @@ async fn upload(
     let checksum = hex::encode(Sha256::digest(&bytes));
     let status = inspect(&filename, &bytes);
     let path = form.score.store("scores").disk("local").await?;
-    if let Err(error) = create!(Score {
-        user_id: user.id,
-        piece_id: id,
-        filename: filename,
-        checksum: checksum,
-        status: status,
-        path: path.clone()
+    let saved = laravel::db::transaction(async |_| {
+        let id = match piece_id {
+            Some(id) => {
+                owned_piece(user_id, id).await?;
+                id
+            }
+            None => {
+                let stem = filename
+                    .rsplit_once('.')
+                    .map_or(filename.as_str(), |(stem, _)| stem);
+                let title = form.title.as_deref().unwrap_or_default().trim();
+                let title = if title.is_empty() { stem.trim() } else { title };
+                let title = if title.is_empty() { "Untitled" } else { title };
+                let piece = create!(Piece {
+                    user_id: user_id,
+                    title: title.chars().take(200).collect::<String>(),
+                    activity: activity_now(),
+                    last_score_id: None::<u64>,
+                    tags: normalize_tags(form.tags.as_deref().unwrap_or_default()),
+                    composer: "",
+                    collection: "",
+                })
+                .await?;
+                piece.id
+            }
+        };
+        let file = create!(Score {
+            user_id: user_id,
+            piece_id: id,
+            active_revision: 0_u64,
+            filename: filename,
+            checksum: checksum,
+            status: status,
+            path: path.clone()
+        })
+        .await?;
+        mark_recent(user_id, id, Some(file.id)).await?;
+        Ok(id)
     })
-    .await
-    {
-        storage::disk("local")?.delete(&path).await?;
-        return Err(error.into());
+    .await;
+    match saved {
+        Ok(id) if piece_id.is_none() => Ok(Redirect::to(format!("/#piece-{id}"))),
+        Ok(_) => Ok(Redirect::to("/")),
+        Err(error) => {
+            storage::disk("local")?.delete(&path).await?;
+            Err(error)
+        }
     }
-    Ok(Redirect::to("/"))
+}
+
+async fn demo(_user: Authenticated<User>) -> View {
+    view("reader", data! { catalog_id => "demo" })
+}
+
+async fn discover(_user: Authenticated<User>, Params(id): Params<u64>) -> View {
+    view("reader", data! { catalog_id => id })
+}
+
+async fn preview_pdf(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Response> {
+    let score = Score::query()
+        .filter(Score::id.eq(id) & Score::user_id.eq(user.id) & Score::status.eq("PDF"))
+        .first_or_fail()
+        .await?;
+    let bytes = storage::disk("local")?.get(&score.path).await?;
+    mark_recent(user.id, score.piece_id, Some(score.id)).await?;
+    Ok((
+        [
+            ("content-type", "application/pdf"),
+            ("content-disposition", "inline"),
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+            (
+                "content-security-policy",
+                "default-src 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn download(
@@ -243,6 +485,7 @@ async fn download(
         .filter(Score::id.eq(id) & Score::user_id.eq(user.id))
         .first_or_fail()
         .await?;
+    mark_recent(user.id, score.piece_id, Some(score.id)).await?;
     Ok(storage::disk("local")?
         .download(&score.path)?
         .content_type("application/octet-stream")

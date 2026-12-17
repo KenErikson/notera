@@ -28,3 +28,6 @@ rustc-ice-*.txt
 /library*.tar
 
 /notera-lan-root.crt
+
+/node_modules/
+/public/vendor/

@@ -2236,10 +2236,17 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "laravel-rust",
- "roxmltree",
+ "notera-music",
  "serde",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "notera-music"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]

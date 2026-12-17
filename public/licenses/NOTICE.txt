@@ -1,0 +1,16 @@
+Notera reader
+
+Verovio 6.4.1 (LGPL-3.0-only)
+https://github.com/rism-digital/verovio/tree/version-6.4.1
+Unmodified browser modules are served separately from /vendor.
+Use npm ci and npm run build to copy the modules from the locked npm distribution.
+The licenses are in LGPL-3.txt and GPL-3.txt.
+
+PDF.js, DOMPurify, @tonejs/midi and fflate are served from /vendor alongside
+their licenses (pdfjs-license.txt, purify-license.txt, midi-license.txt,
+fflate-license.txt).
+
+OpenScore Lieder catalog, CC0 1.0
+https://github.com/OpenScore/Lieder/tree/38c5db510224d9facdc4b08d741fc788cfb58ea8
+openscore.json contains the paths from data/corpus_conversion.json.
+Music is loaded only when opening a public result.
