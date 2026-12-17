@@ -51,6 +51,38 @@ NOTERA_BROWSER_TEST=1 bash smoke.sh
 
 The [integration test](tests/library.rs) exercises two accounts, forbidden access by known ID, metadata edits, search, validation and original file retrieval. The [smoke test](smoke.sh) uses a debug build, an isolated directory under target, port 18047, curl, OpenSSL, tar and Python 3. It tests session expiry, CSRF, a stopped-server backup and restore, two revision branches and original bytes. The browser option runs the reader against this disposable library. Set `CHROMIUM` to an existing executable to override Playwright’s default.
 
+## Running Notera on agent-box
+
+Both instances run natively as systemd user services under `ken`. Docker is unused on this host.
+
+| Instance | Source | Service |
+| --- | --- | --- |
+| [Notera - Main](http://192.168.10.110:8000) | Latest successfully deployed local `main` commit | `notera-main.service` starts at boot and restarts automatically |
+| [Notera - Test](http://192.168.10.110:8001) | Working directory in `~/git/notera`, including uncommitted changes | Start `notera-test.service` when developing |
+
+**Access.** Both instances automatically sign in clients from `192.168.0.0/16` and `10.0.0.0/8` at the URLs above. Anyone on those networks who can reach the app can read, edit and delete scores using the configured account. Keep these HTTP services on trusted networks and avoid reverse proxies. Each instance has its own SQLite database, uploads and session cookie. Main uses `~/.local/share/notera/storage` and Test uses `~/git/notera/storage`.
+
+**Deployment.** Every five seconds, `notera-check.timer` checks local `refs/heads/main` in `~/git/notera`. A new commit triggers `notera-deploy.service` to build an isolated release, run migrations, switch the `current` symlink and restart Main. If the login health check fails, the previous release is restored. Database migrations remain in place. Push every commit to GitHub with `git push origin main`. Deployment is independent of GitHub and can start before the push.
+
+**Development.** Run these commands on agent-box to rebuild and start or refresh Test.
+
+```bash
+cd ~/git/notera
+source ~/.local/share/notera/build-env
+export PATH="$HOME/.local/share/mise/installs/node/24/bin:$PATH"
+export CARGO_TARGET_DIR="$PWD/experiments/web/target"
+npm ci && npm run build && cargo build --locked -j1 && systemctl --user restart notera-test
+```
+
+**Operations.** Service files live in `~/.config/systemd/user/`. The host keeps deployment scripts and private `main.env` and `test.env` files in `~/.local/share/notera/`. Keep account details and keys out of Git.
+
+```bash
+systemctl --user status notera-main notera-test notera-check.timer
+journalctl --user -u notera-deploy -n 30
+readlink ~/.local/share/notera/current
+git -C ~/git/notera rev-parse main
+```
+
 ## Deployment and limits
 
 See [Docker Compose](DEPLOY.md) for private evaluation. There is no public registration. Account recovery and invitation delivery remain open. No external hosting is configured.
