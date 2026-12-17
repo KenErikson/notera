@@ -2,7 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notera · Music library</title>
+{% set brand = app_name if app_name and app_name != "Laravel" else "Notera" %}
+<title>{{ brand }}</title>
 <style>
 *{box-sizing:border-box}
 body{background:#f7f5ef;color:#1c3133;font:1rem/1.5 system-ui;margin:0 auto;padding:2rem 5%;max-width:68rem}
@@ -25,6 +26,6 @@ ul{padding:0;list-style:none}
 li{padding:.75rem 0;border-top:1px solid #e8e7df}
 [role=alert]{color:#932f19}
 </style>
-<header><strong>Notera</strong>{% block actions %}{% endblock %}</header>
+<header><strong>{{ brand }}</strong>{% block actions %}{% endblock %}</header>
 <main>{% block content %}{% endblock %}</main>
 </html>
