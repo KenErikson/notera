@@ -5,7 +5,7 @@ target=${CARGO_TARGET_DIR:-"$PWD/target"}
 binary="$target/debug/notera"
 fixture="$PWD/fixtures/rehearsal.musicxml"
 pdf="$PWD/fixtures/rehearsal.pdf"
-unset APP_KEY NOTERA_DEV_LOGIN_EMAIL
+unset APP_KEY NOTERA_DEV_LOGIN_EMAIL NOTERA_LOGIN_EMAIL NOTERA_LOGIN_NETWORKS
 repo="$PWD"
 export APP_ENV=local APP_DEBUG=true DB_CONNECTION=sqlite SESSION_DRIVER=database
 export DATABASE_URL="sqlite://storage/app/database.sqlite?mode=rwc"

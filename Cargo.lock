@@ -2235,6 +2235,7 @@ name = "notera"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "ipnet",
  "laravel-rust",
  "notera-music",
  "serde",

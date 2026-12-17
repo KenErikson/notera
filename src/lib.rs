@@ -84,6 +84,25 @@ fn routes(route: &mut Router) {
     route.get("/scores/{id}/preview", preview_pdf);
 }
 
+fn trusted_login_peer(addr: SocketAddr, headers: &HeaderMap, networks: &str, url: &str) -> bool {
+    let Some(host) = headers.get("host").and_then(|h| h.to_str().ok()) else {
+        return false;
+    };
+    !["forwarded", "x-forwarded-for", "x-real-ip"]
+        .iter()
+        .any(|key| headers.contains_key(*key))
+        && url
+            .parse::<laravel::axum::http::Uri>()
+            .ok()
+            .and_then(|u| u.authority().cloned())
+            .is_some_and(|a| a.as_str() == host)
+        && networks.split(',').any(|net| {
+            net.trim()
+                .parse::<ipnet::IpNet>()
+                .is_ok_and(|net| net.contains(&addr.ip()))
+        })
+}
+
 #[laravel::auth::page(login)]
 async fn login_form(
     auth: Auth<User>,
@@ -97,10 +116,18 @@ async fn login_form(
         .and_then(|host| host.parse::<laravel::axum::http::uri::Authority>().ok())
         .is_some_and(|host| matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]"));
 
-    if local_peer
-        && local_host
-        && std::env::var("APP_ENV").as_deref() == Ok("local")
-        && let Ok(email) = std::env::var("NOTERA_DEV_LOGIN_EMAIL")
+    let email = if local_peer && local_host && std::env::var("APP_ENV").as_deref() == Ok("local") {
+        std::env::var("NOTERA_DEV_LOGIN_EMAIL").ok()
+    } else if let Some(Extension(ConnectInfo(addr))) = peer
+        && let Ok(networks) = std::env::var("NOTERA_LOGIN_NETWORKS")
+        && let Ok(url) = std::env::var("APP_URL")
+        && trusted_login_peer(addr, &headers, &networks, &url)
+    {
+        std::env::var("NOTERA_LOGIN_EMAIL").ok()
+    } else {
+        None
+    };
+    if let Some(email) = email
         && let Some(user) = User::query().filter(User::email.eq(email)).first().await?
     {
         auth.login(&user).await?;
@@ -524,4 +551,29 @@ pub async fn provision() -> laravel::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    #[test]
+    fn restrict_automatic_login_to_direct_trusted_connections() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "example.test:8000".parse().unwrap());
+        let allowed = |ip: &str, h: &HeaderMap| {
+            trusted_login_peer(
+                ip.parse().unwrap(),
+                h,
+                "192.168.0.0/16,10.0.0.0/8",
+                "http://example.test:8000",
+            )
+        };
+        assert!(allowed("192.168.10.110:1234", &headers));
+        assert!(allowed("10.255.1.1:1234", &headers));
+        assert!(!allowed("192.169.0.1:1234", &headers));
+        assert!(!allowed("11.0.0.1:1234", &headers));
+        assert!(!allowed("10.0.0.1:1234", &HeaderMap::new()));
+        headers.insert("x-forwarded-for", "10.1.2.3".parse().unwrap());
+        assert!(!allowed("10.0.0.1:1234", &headers));
+    }
 }
