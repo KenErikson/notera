@@ -19,7 +19,7 @@ pub fn routes(route: &mut Router) {
     route.get("/scores/{id}/revisions/{version}", export);
 }
 
-async fn owned_score(user_id: u64, id: u64) -> laravel::Result<Score> {
+pub(super) async fn owned_score(user_id: u64, id: u64) -> laravel::Result<Score> {
     Score::query()
         .filter(Score::id.eq(id) & Score::user_id.eq(user_id))
         .first_or_fail()
@@ -57,7 +57,11 @@ async fn reader(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::
     } else {
         false
     };
-    Ok(view("reader", data! { score, piece, history, editable }))
+    let recognizing = score.status == "PDF" && omr::running(&score.path);
+    Ok(view(
+        "reader",
+        data! { score, piece, history, editable, recognizing },
+    ))
 }
 
 async fn export(

@@ -227,6 +227,20 @@ pub fn recognized(xml: &str) -> bool {
     })
 }
 
+pub fn recognized_with_notes(xml: &str) -> bool {
+    parse(xml).is_ok_and(|doc| {
+        matches!(
+            doc.root_element().tag_name().name(),
+            "score-partwise" | "score-timewise"
+        ) && doc.descendants().any(|node| {
+            node.has_tag_name("note")
+                && node
+                    .ancestors()
+                    .any(|ancestor| ancestor.has_tag_name("measure"))
+        })
+    })
+}
+
 pub fn editable(xml: &str) -> bool {
     transform(xml, None).is_ok()
 }

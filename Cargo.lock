@@ -2240,6 +2240,7 @@ dependencies = [
  "notera-music",
  "serde",
  "sha2",
+ "tempfile",
  "tokio",
 ]
 

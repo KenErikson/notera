@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% set brand = app_name if app_name and app_name != "Laravel" else "Notera" %}
 <title>{% if catalog_id %}OpenScore{% else %}{{ piece.title }}{% endif %} · {{ brand }}</title>
-<link rel="stylesheet" href="/reader.css">
+<link rel="stylesheet" href="/reader.css?v=6">
 </head>
 {% if catalog_id %}
 <body data-catalog="{{ catalog_id }}" data-format="MusicXML">
@@ -95,11 +95,10 @@
   <button id="restart" aria-label="Restart" title="Restart">↺</button>
   <input id="seek" type="range" min="0" step="0.01" value="0" aria-label="Playback position">
   <output id="clock"></output>
-  <label>Speed <select id="speed">
-    {% for speed in [50, 60, 75, 90, 100, 110, 125, 150] %}
-    <option value="{{ speed }}" {% if speed == 100 %}selected{% endif %}>{{ speed }}%</option>
-    {% endfor %}
-  </select></label>
+  <div id="speed-controls" class="group"></div>
+  <label class="group">Volume
+    <input id="volume" type="range" min="0" max="100" value="100">
+  </label>
 </div>
 <section id="practice-tools" aria-label="Practice tools" hidden>
   <div class="group" id="loop-tools" hidden>
@@ -110,7 +109,7 @@
   </div>
   <div class="group" id="metronome">
     <button id="click-track" aria-pressed="false">Metronome</button>
-    <label><input id="bpm" type="number" min="30" max="240" value="80" step="1"> BPM</label>
+    <label><input id="bpm" type="number" min="30" max="240" value="120" step="1"> BPM</label>
     <button id="tap">Tap tempo</button>
   </div>
 </section>
@@ -118,6 +117,15 @@
 <main id="stage" tabindex="0" aria-label="Sheet music">
   <div id="paper"></div>
 </main>
-<script type="module" src="/reader.js"></script>
+{% if not catalog_id and score.status == "PDF" %}
+<aside id="recognition" role="status" {% if not recognizing %}hidden{% endif %}>
+  <span>Converting PDF to MusicXML…</span>
+  <progress aria-label="Converting PDF to MusicXML"></progress>
+  <a hidden>Open MusicXML →</a>
+  <button type="button" aria-label="Dismiss conversion status">×</button>
+</aside>
+{% endif %}
+{% include "deployment" %}
+<script type="module" src="/reader.js?v=12"></script>
 </body>
 </html>

@@ -21,3 +21,16 @@ for (const [source, target] of [
 }
 
 await cp("fixtures/rehearsal.musicxml", "public/vendor/study.musicxml");
+
+// Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0).
+// Use MIDI numbers so sharp signs never become URL fragments.
+await mkdir("public/vendor/piano", { recursive: true });
+for (const layer of [4, 8, 12, 16]) {
+  const source = `node_modules/@audio-samples/piano-velocity${layer}`;
+  for (let key = 21; key <= 108; key += 3) {
+    const pitch = ["C", "D#", "F#", "A"][(key % 12) / 3];
+    const octave = Math.floor(key / 12) - 1;
+    await cp(`${source}/audio/${pitch}${octave}v${layer}.ogg`, `public/vendor/piano/${key}-${layer}.ogg`);
+  }
+  await cp(`${source}/README.md`, `public/vendor/piano/credits-${layer}.md`);
+}

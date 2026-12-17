@@ -1,3 +1,4 @@
+mod omr;
 mod revisions;
 use laravel::auth::{Auth, Authenticatable, RememberToken};
 use laravel::axum::{Extension, extract::ConnectInfo, http::HeaderMap};
@@ -81,6 +82,7 @@ fn routes(route: &mut Router) {
     route.post("/pieces/{id}/scores", upload);
     revisions::routes(route);
     route.get("/scores/{id}", download);
+    route.get("/scores/{id}/recognition", recognition);
     route.get("/scores/{id}/preview", preview_pdf);
 }
 
@@ -390,24 +392,33 @@ struct Upload {
 
 async fn upload_new(
     user: Authenticated<User>,
+    headers: HeaderMap,
     Valid(form): Valid<Upload>,
 ) -> laravel::Result<Redirect> {
-    save_score(user.id, None, form).await
+    save_score(user.id, None, form, headers.contains_key("x-batch-upload")).await
 }
 
 async fn upload(
     user: Authenticated<User>,
     Params(id): Params<u64>,
+    headers: HeaderMap,
     Valid(form): Valid<Upload>,
 ) -> laravel::Result<Redirect> {
     owned_piece(user.id, id).await?;
-    save_score(user.id, Some(id), form).await
+    save_score(
+        user.id,
+        Some(id),
+        form,
+        headers.contains_key("x-batch-upload"),
+    )
+    .await
 }
 
 async fn save_score(
     user_id: u64,
     piece_id: Option<u64>,
     form: Upload,
+    batch: bool,
 ) -> laravel::Result<Redirect> {
     let filename = form
         .score
@@ -450,24 +461,57 @@ async fn save_score(
             user_id: user_id,
             piece_id: id,
             active_revision: 0_u64,
-            filename: filename,
+            filename: filename.clone(),
             checksum: checksum,
             status: status,
             path: path.clone()
         })
         .await?;
         mark_recent(user_id, id, Some(file.id)).await?;
-        Ok(id)
+        Ok((id, file.id))
     })
     .await;
     match saved {
-        Ok(id) if piece_id.is_none() => Ok(Redirect::to(format!("/#piece-{id}"))),
+        Ok((_, score_id)) if status == "PDF" => {
+            omr::start(user_id, score_id, path, filename);
+            if batch {
+                return Ok(Redirect::to("/"));
+            }
+            Ok(Redirect::to(format!(
+                "/scores/{score_id}/read?recognizing=1"
+            )))
+        }
+        Ok((id, _)) if piece_id.is_none() => Ok(Redirect::to(format!("/#piece-{id}"))),
         Ok(_) => Ok(Redirect::to("/")),
         Err(error) => {
             storage::disk("local")?.delete(&path).await?;
             Err(error)
         }
     }
+}
+
+async fn recognition(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Response> {
+    let score = revisions::owned_score(user.id, id).await?;
+    if score.status != "PDF" {
+        return Err(laravel::abort(404));
+    }
+    let state = if omr::running(&score.path) {
+        "pending".to_string()
+    } else {
+        Score::query()
+            .filter(
+                Score::user_id.eq(user.id)
+                    & Score::piece_id.eq(score.piece_id)
+                    & Score::path.eq(format!("{}.musicxml", score.path)),
+            )
+            .first()
+            .await?
+            .map_or_else(|| "unavailable".to_string(), |xml| xml.id.to_string())
+    };
+    Ok(([("cache-control", "private, no-store")], state).into_response())
 }
 
 async fn demo(_user: Authenticated<User>) -> View {

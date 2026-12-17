@@ -39,6 +39,17 @@ details form+form{margin-top:1rem}
 .heading{margin:1.75rem 0 1.25rem}
 .heading h1{margin:0}
 .actions{display:flex;align-items:center;gap:1.25rem}
+#batch-upload{width:min(28rem,90vw);border:1px solid #d5d1c5;border-radius:.75rem;color:inherit;background:#f8f6f0;padding:1.5rem;overflow-wrap:anywhere}
+#batch-upload::backdrop{background:#1c313366}
+#batch-progress{margin:0;font-weight:600}
+#batch-errors{color:#932f19;max-height:45vh;overflow:auto}
+#batch-errors:empty{display:none}
+#upload label[hidden]{display:none}
+#drop-score{position:fixed;z-index:5;bottom:1rem;left:5%;right:5%;margin:auto;max-width:36rem;padding:1.25rem;text-align:center;font-weight:600;background:#f8f6f0;color:#12554b;border:2px dashed #12554b;border-radius:.75rem;box-shadow:0 4px 24px #1c313333}
+#drop-score small{display:block;font-weight:400}
+body:has(#drop-score:not([hidden])) :is(#upload-toggle,form[enctype="multipart/form-data"]){outline:2px dashed #166359;outline-offset:4px}
+#drop-score.drop-active,#upload-toggle.drop-active,form.drop-active{background:#d1ede0;color:#12554b;box-shadow:0 0 0 5px #16635933}
+form.drop-active button{background:#093b34}
 #discover{padding:1.4rem;background:#f8f6f0;border-radius:.65rem;margin-bottom:1.25rem}
 #results li{display:grid;gap:.2rem}
 #search{margin:1rem 0}
@@ -49,7 +60,9 @@ article details{padding:0;border:0;margin:.75rem 0 0}
 article details summary{font-size:.9rem;font-weight:500;color:#556466}
 article details[open]{margin-top:1rem}
 article:target{scroll-margin:1rem}
+#deployment{margin-top:2rem;color:#556466;font-size:.8rem;text-align:center}
 </style>
 <header><strong>{{ brand }}</strong>{% block actions %}{% endblock %}</header>
 <main>{% block content %}{% endblock %}</main>
+{% include "deployment" %}
 </html>

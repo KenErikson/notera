@@ -1,0 +1,15 @@
+{% if deployed_at %}
+<footer id="deployment">Deployed <time data-seconds="{{ deployed_at }}"></time></footer>
+<script>
+{
+  const time = document.querySelector("#deployment time");
+  const deployed = new Date(Number(time.dataset.seconds) * 1000);
+  time.dateTime = deployed.toISOString();
+  const elapsed = Math.max(0, Date.now() - deployed.getTime());
+  const [unit, interval] = elapsed < 60000 ? ["second", 1000]
+    : elapsed < 3600000 ? ["minute", 60000] : ["hour", 3600000];
+  const count = Math.floor(elapsed / interval);
+  time.textContent = count + " " + unit + (count === 1 ? "" : "s") + " ago";
+}
+</script>
+{% endif %}

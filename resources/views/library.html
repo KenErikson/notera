@@ -14,11 +14,18 @@
 {% if not primary and not q and not tag %}
 <p>Start with a <a href="/demo">four-bar practice piece</a>, browse public scores or upload your own.</p>
 {% endif %}
+<div id="drop-score" hidden>Drop files here to create one score per file <small>PDF or MusicXML · up to 10 MiB each</small></div>
+<p id="drop-error" role="alert" hidden></p>
+<dialog id="batch-upload" aria-labelledby="batch-progress">
+  <p id="batch-progress" role="status"></p>
+  <ul id="batch-errors"></ul>
+  <a href="/" hidden>Return to library</a>
+</dialog>
 <article id="upload" {% if primary and not errors %}hidden{% endif %}>
   <form method="post" action="/scores" enctype="multipart/form-data">
     {{ csrf_field() }}
-    <label>PDF or MusicXML · up to 10 MiB
-      <input id="new-score" type="file" name="score" accept=".musicxml,.pdf" required>
+    <label>PDF or MusicXML · up to 10 MiB each
+      <input id="new-score" type="file" name="score" accept=".musicxml,.pdf" multiple required>
     </label>
     <label>Title<input id="new-title" name="title" maxlength="200" placeholder="From filename"></label>
     <label>Tags<input name="tags" maxlength="500" placeholder="Comma-separated"></label>
@@ -38,10 +45,119 @@ const scoreFile = document.getElementById("new-score");
 const scoreTitle = document.getElementById("new-title");
 let suggestedTitle = "";
 scoreFile.addEventListener("change", () => {
+  const batch = scoreFile.files.length > 1;
+  scoreTitle.disabled = batch;
+  scoreTitle.closest("label").hidden = batch;
+  if (batch) return;
   const name = scoreFile.files[0]?.name || "";
   const useSuggestion = !scoreTitle.value.trim() || scoreTitle.value === suggestedTitle;
   suggestedTitle = name.replace(/\.(pdf|musicxml)$/i, "").trim().slice(0, 200);
   if (useSuggestion) scoreTitle.value = suggestedTitle;
+});
+
+const dropZone = document.getElementById("drop-score");
+const dropError = document.getElementById("drop-error");
+let activeTarget;
+function highlight(target) {
+  if (activeTarget === target) return;
+  activeTarget?.classList.remove("drop-active");
+  activeTarget = target;
+  activeTarget?.classList.add("drop-active");
+}
+function clearDrag() {
+  highlight(null);
+  dropZone.hidden = true;
+}
+function dropTarget(event) {
+  return event.target.closest('#drop-score, #upload-toggle, form[enctype="multipart/form-data"]');
+}
+const batchDialog = document.getElementById("batch-upload");
+const validFile = file => /\.(pdf|musicxml)$/i.test(file.name) && file.size <= 10 * 1024 * 1024;
+batchDialog.addEventListener("cancel", event => event.preventDefault());
+
+// Reuse the single-file endpoint so the upload limit applies to each file.
+async function uploadBatch(form, files) {
+  const progress = document.getElementById("batch-progress");
+  const errors = document.getElementById("batch-errors");
+  const data = new FormData(form);
+  data.delete("title");
+  batchDialog.showModal();
+  let saved = 0;
+  for (const [index, file] of files.entries()) {
+    progress.textContent = "Uploading " + (index + 1) + " of " + files.length + " · " + file.name;
+    let problem = "";
+    if (!validFile(file)) {
+      problem = "Choose a PDF or MusicXML file up to 10 MiB.";
+    } else {
+      data.set("score", file);
+      try {
+        const response = await fetch(form.action, {
+          method:"POST", body:data, headers:{Accept:"application/json","X-Batch-Upload":"1"}
+        });
+        if (!response.ok || !response.redirected || new URL(response.url).pathname !== "/") {
+          problem = "Upload failed (" + response.status + ").";
+        }
+      } catch {
+        problem = "Connection lost. Check the library before retrying.";
+      }
+    }
+    if (problem) {
+      const row = document.createElement("li");
+      row.textContent = file.name + " · " + problem;
+      errors.append(row);
+    } else {
+      saved++;
+    }
+  }
+  if (saved === files.length) {
+    location.assign("/");
+    return;
+  }
+  progress.textContent = "Uploaded " + saved + " of " + files.length + " files.";
+  batchDialog.querySelector("a").hidden = false;
+}
+
+document.addEventListener("submit", event => {
+  const input = event.target.querySelector('input[type="file"][name="score"]');
+  if (!input || input.files.length < 2) return;
+  event.preventDefault();
+  uploadBatch(event.target, Array.from(input.files));
+});
+
+function showTargets(event) {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  if (batchDialog.open) return;
+  dropZone.hidden = false;
+  dropError.hidden = true;
+  const target = dropTarget(event);
+  highlight(target);
+  event.dataTransfer.dropEffect = target ? "copy" : "none";
+}
+document.addEventListener("dragenter", showTargets);
+document.addEventListener("dragover", showTargets);
+document.addEventListener("dragleave", event => {
+  if (!event.relatedTarget) clearDrag();
+});
+window.addEventListener("dragend", clearDrag);
+window.addEventListener("blur", clearDrag);
+document.addEventListener("drop", event => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  const target = dropTarget(event);
+  clearDrag();
+  const files = event.dataTransfer.files;
+  if (!target || batchDialog.open || !files.length) return;
+  if (files.length === 1 && !validFile(files[0])) {
+    dropError.textContent = "Choose a PDF or MusicXML file up to 10 MiB.";
+    dropError.hidden = false;
+    dropError.scrollIntoView({block:"nearest"});
+    return;
+  }
+  const input = target.matches("form") ? target.querySelector('input[type="file"]') : scoreFile;
+  input.files = files;
+  input.dispatchEvent(new Event("change", {bubbles:true}));
+  input.form.requestSubmit();
 });
 </script>
 {% if recent and not q and not tag %}
@@ -92,7 +208,7 @@ scoreFile.addEventListener("change", () => {
     </form>
     <form method="post" action="/pieces/{{ piece.id }}/scores" enctype="multipart/form-data">
       {{ csrf_field() }}
-      <label>Additional PDF or MusicXML<input type="file" name="score" accept=".musicxml,.pdf" required></label>
+      <label>Attach PDFs or MusicXML files<input type="file" name="score" accept=".musicxml,.pdf" multiple required></label>
       <button>Attach</button>
     </form>
     <form method="post" action="/pieces/{{ piece.id }}/delete" data-confirm="Delete “{{ piece.title }}” and all its files permanently?">

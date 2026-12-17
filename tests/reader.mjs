@@ -1,4 +1,5 @@
 // Run through smoke.sh against the disposable restored library.
+import { testBatchUpload } from "./batch-upload.mjs";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
@@ -9,10 +10,35 @@ try {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/login");
+  const deployed = page.locator("#deployment time");
+  assert.match(await deployed.innerText(), /^\d+ (second|minute|hour)s? ago$/);
+  const stamp = await deployed.getAttribute("datetime");
+  assert.ok(stamp && Number.isFinite(Date.parse(stamp)));
+  await page.reload();
+  assert.equal(await deployed.getAttribute("datetime"), stamp);
   await page.getByLabel("Email").fill("musician@example.com");
   await page.getByLabel("Password").fill(process.env.TEST_PASSWORD);
   await page.getByRole("button", {name:"Sign in"}).click();
   await page.getByRole("heading", {name:"My scores"}).waitFor();
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["test"], "Sonata.pdf", {type:"application/pdf"}));
+    const drag = (target, type) => target.dispatchEvent(new DragEvent(type, {
+      bubbles:true, cancelable:true, dataTransfer:transfer
+    }));
+    const zone = document.querySelector("#drop-score");
+    drag(document.body, "dragenter");
+    drag(zone, "dragover");
+    if (zone.hidden || !zone.classList.contains("drop-active")) throw Error("Missing upload highlight");
+    document.querySelector("#upload form").addEventListener("submit", event => {
+      event.preventDefault();
+      window.droppedScore = new FormData(event.target).get("score").name;
+    }, {once:true});
+    drag(zone, "drop");
+  });
+  assert.equal(await page.evaluate(() => window.droppedScore), "Sonata.pdf");
+  assert.equal(await page.inputValue("#new-title"), "Sonata");
+  assert(await page.isHidden("#drop-score"));
   await page.click("#browse");
   await page.fill("#catalog-search", "Schubert");
   await page.waitForSelector("#results li");
@@ -21,8 +47,13 @@ try {
 
   await page.goto("/scores/2/read");
   await page.waitForSelector("canvas");
+  assert.equal(await deployed.getAttribute("datetime"), stamp);
   await page.click("#larger");
-  assert.equal(await page.innerText("#fit"), "125%");
+  assert.equal(await page.innerText("#fit"), "110%");
+  await page.click("#larger");
+  assert.equal(await page.innerText("#fit"), "120%");
+  await page.click("#smaller");
+  assert.equal(await page.innerText("#fit"), "110%");
   await page.click("#library");
   assert.equal(await page.getAttribute(".recent a","href"), "/scores/2/read");
 
@@ -31,10 +62,36 @@ try {
   assert.equal(await page.getAttribute("body","data-source"), "/scores/1/revisions/2");
   assert.equal(await page.locator("#paper .note").count(),13);
   assert.equal(await page.locator("#paper .staff > path").first().evaluate(path => getComputedStyle(path).stroke), "rgb(0, 0, 0)");
+  await page.evaluate(() => {
+    window.beats = [];
+    const tick = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (when) {
+      if (this.frequency.value === 1200) window.beats.push([this.context, when]);
+      return tick.call(this, when);
+    };
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer?.numberOfChannels === 2) {
+        window.playedStereoSample = true;
+        window.firstNote ??= [this.context, args[0]];
+      }
+      return start.apply(this, args);
+    };
+  });
+  await page.click("#practice");
+  await page.click("#click-track");
+  await page.click("#practice");
   await page.click("#play");
   await page.waitForFunction(() => Number(document.querySelector("#seek").value) > .1);
   await page.waitForSelector(".note.playing");
+  assert.ok(await page.evaluate(() => window.playedStereoSample), "Expected a stereo piano sample");
+  await page.waitForFunction(() => window.beats.some(([context, when]) =>
+    context === window.firstNote[0] && Math.abs(when - window.firstNote[1] - .5) < .01));
   await page.click("#play");
+  await page.click("#practice");
+  await page.click("#click-track");
+  await page.click("#practice");
+  await page.locator("#volume").fill("35");
   await page.click("#restart");
   await page.click("#practice");
   await page.click("#loop-start");
@@ -45,6 +102,17 @@ try {
   await page.click("#loop-end");
   assert.equal(Number(await page.inputValue("#seek")), 0);
   await page.click("#clear-loop");
+  await page.click("#click-track");
+  for (const [start, button, expected] of [
+    [93, "faster", 95], [93, "slower", 90], [95, "faster", 100], [95, "slower", 90],
+    [30, "slower", 30], [240, "faster", 240]
+  ]) {
+    await page.fill("#bpm", String(start));
+    await page.click("#metronome-" + button);
+    assert.equal(await page.inputValue("#bpm"), String(expected));
+    assert.equal(await page.inputValue("#speed"), String(expected));
+  }
+  await page.click("#click-track");
   await page.click("#practice");
   await page.setViewportSize({width:375,height:720});
   await page.waitForFunction(() => document.querySelectorAll("#paper .system").length > 1);
@@ -54,9 +122,42 @@ try {
   await page.click('button[value="select"]');
   await page.waitForSelector('body[data-source="/scores/1"] #paper .note');
   await page.click("#versions");
+  assert.equal(await page.inputValue("#volume"), "35");
   await page.locator("#paper .notehead").first().click();
   await page.click('#pitch button[value="1"]');
   await page.waitForSelector('body[data-source="/scores/1/revisions/3"] #paper .note');
+  await page.route("**/scores/1/revisions/3", route => route.fulfill({
+    path: new URL("../fixtures/repeat.musicxml", import.meta.url).pathname,
+    contentType: "application/xml"
+  }));
+  await page.reload();
+  await page.waitForSelector("#transport:not([hidden])");
+  assert.equal(await page.inputValue("#speed"), "120");
+  await page.fill("#speed", "90");
+  await page.locator("#speed").blur();
+  assert.equal(await page.inputValue("#speed"), "90");
+  await page.click("#faster");
+  assert.equal(await page.inputValue("#speed"), "95");
+  await page.click("#slower");
+  assert.equal(await page.inputValue("#speed"), "90");
+  for (const [button, expected] of [["faster", "95"], ["slower", "90"]]) {
+    await page.fill("#speed", "93");
+    await page.click("#" + button);
+    assert.equal(await page.inputValue("#speed"), expected);
+    assert.equal(await page.inputValue("#bpm"), expected);
+  }
+  await page.locator("#pitch-1 .notehead").click();
+  assert.equal(await page.locator("#paper .note.playing").getAttribute("id"), "pitch-1");
+  // The second pass should light up the same printed notes as the first.
+  for (const [seconds, index] of [[.2,0],[4.2,0],[5.2,1],[6.2,2],[8.2,3]]) {
+    await page.locator("#seek").evaluate((input, time) => {
+      input.value = time;
+      input.dispatchEvent(new Event("input"));
+    }, seconds);
+    assert.equal(await page.locator("#paper .note.playing").getAttribute("id"), "pitch-" + index);
+  }
+  await page.unroute("**/scores/1/revisions/3");
+  await testBatchUpload(page);
   assert.deepEqual(errors,[]);
   console.log("Verified catalog search, PDF zoom, recent attachment, music display, playback, looping, phone layout and branching.");
 } finally {

@@ -13,6 +13,7 @@ button:disabled { opacity:.45; cursor:default }
 .group button:not(#fit),#restart { font-size:1.35rem; line-height:1 }
 output { font-variant-numeric:tabular-nums; text-align:center; min-width:4rem }
 #seek { flex:1; min-width:5rem; max-width:32rem; accent-color:#12554b }
+#volume { width:clamp(5rem,12vw,9rem); accent-color:#12554b }
 #play { background:#12554b; color:white; min-width:5rem }
 #status { text-align:center; margin:1rem }
 #stage { flex:1; min-height:0; overflow:auto; padding:12px; outline-offset:-3px; overscroll-behavior:contain }
@@ -49,7 +50,7 @@ svg .placeholder { visibility:hidden }
 #practice-tools .group { flex-wrap:wrap; justify-content:center }
 #practice-tools button { font-size:.95rem; line-height:1.2 }
 #practice-tools [aria-pressed=true] { background:#12554b; color:white }
-#bpm { font:inherit; width:4.25rem; padding:.4rem; border-radius:.4rem; border:1px solid #bac8c3 }
+#bpm,#speed { font:inherit; width:4.25rem; padding:.4rem; border-radius:.4rem; border:1px solid #bac8c3 }
 #loop-state:empty { display:none }
 @media print { #practice-tools { display:none } }
 @media(max-height:500px) {
@@ -58,3 +59,15 @@ svg .placeholder { visibility:hidden }
   nav button,#transport button,#transport select { min-height:2rem }
   #practice-tools { max-height:22dvh; overflow:auto }
 }
+#deployment { color:#556466; font-size:.75rem; text-align:center; padding:.15rem }
+body:fullscreen #deployment { display:none }
+@media print { #deployment { display:none } }
+#recognition {
+  position:fixed; right:1rem; bottom:1.75rem; z-index:5; max-width:calc(100vw - 2rem);
+  display:grid; grid-template-columns:1fr auto; align-items:center; gap:.3rem .6rem;
+  padding:.65rem .8rem; background:#f8f6f0; border:1px solid #bac8c3;
+  border-radius:.65rem; box-shadow:0 3px 14px #1c313324; font-size:.875rem;
+}
+#recognition progress { width:100%; height:.6rem; accent-color:#12554b }
+#recognition button { grid-column:2; grid-row:1 / 3; min-width:2rem; min-height:2rem; padding:0; font-size:1.2rem }
+@media print { #recognition { display:none } }

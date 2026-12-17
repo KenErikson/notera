@@ -5,6 +5,10 @@
     "build": "node build-assets.mjs"
   },
   "dependencies": {
+    "@audio-samples/piano-velocity12": "1.0.5",
+    "@audio-samples/piano-velocity16": "1.0.5",
+    "@audio-samples/piano-velocity4": "1.0.5",
+    "@audio-samples/piano-velocity8": "1.0.5",
     "@tonejs/midi": "2.0.28",
     "dompurify": "3.5.1",
     "fflate": "0.8.4",

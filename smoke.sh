@@ -17,6 +17,21 @@ cp -r resources .env.example "$APP_BASE_PATH/"
 cd "$APP_BASE_PATH"
 echo "Trial data and logs in $PWD"
 mkdir -p storage/app
+if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
+    mkdir engines
+    export PATH="$PWD/engines:$PATH" OMR_FIXTURE="$PWD/recognized-fixture.musicxml"
+    sed '0,/<\/attributes>/s|</attributes>|</attributes><sound tempo="84"/>|' "$fixture" >"$OMR_FIXTURE"
+    cat >engines/audiveris <<'SH'
+#!/bin/sh
+sleep 1
+echo '<score-partwise/>' >input.xml
+SH
+    cat >engines/homr <<'SH'
+#!/bin/sh
+test -s "$2" && cp "$OMR_FIXTURE" input.musicxml
+SH
+    chmod +x engines/audiveris engines/homr
+fi
 if [[ ${NOTERA_BROWSER_TEST:-0} == 1 ]]; then
     ln -s "$repo/public" public
 else
@@ -51,6 +66,10 @@ token() {
 }
 
 start
+deployed=$(grep -o 'data-seconds="[0-9]*"' login)
+stop
+start
+grep -qF "$deployed" login
 echo 'reload-marker' >>resources/views/base.html
 request /login >login
 grep -q reload-marker login
@@ -64,7 +83,18 @@ request / >library
 request /pieces/1/scores -F "_token=$(token library)" -F "score=@$fixture"
 request / >library
 grep -q 'rehearsal.musicxml' library
-request /pieces/1/scores -F "_token=$(token library)" -F "score=@$pdf"
+request /pieces/1/scores -D headers -F "_token=$(token library)" -F "score=@$pdf"
+grep -qi 'location: /scores/2/read?recognizing=1' headers
+if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
+    test "$(request /scores/2/recognition)" = pending
+    request /scores/2/read >reader
+    grep -q 'id="recognition"' reader
+    for attempt in {1..50}; do
+        [[ $(request /scores/2/recognition) == pending ]] || break
+        sleep .1
+    done
+    test "$(request /scores/2/recognition)" = 3
+fi
 request /scores/1/read >reader
 request /scores/1/revisions -d "_token=$(token reader)&operation=transpose&parent=0&interval=2"
 request /scores/1/revisions -d "_token=$(token reader)&operation=select&parent=0"
@@ -75,6 +105,9 @@ mv storage original
 tar -xf backup.tar
 start
 request '/?q=winter' >library
+# The changed template becomes part of the next deployment.
+updated=$(grep -o 'data-seconds="[0-9]*"' library)
+test "$updated" != "$deployed"
 grep -q Etude library
 request /scores/1 >download
 cmp "$fixture" download
@@ -89,6 +122,11 @@ request /scores/2/preview -D headers >preview
 grep -qi '^content-type: application/pdf' headers
 grep -qi '^content-disposition: inline' headers
 cmp "$pdf" preview
+if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
+    grep -q 'rehearsal (homr).musicxml' library
+    request /scores/3 >recognized.musicxml
+    cmp "$OMR_FIXTURE" recognized.musicxml
+fi
 if [[ ${NOTERA_BROWSER_TEST:-0} == 1 ]]; then
     TEST_PASSWORD="$password" node "$repo/tests/reader.mjs"
 fi

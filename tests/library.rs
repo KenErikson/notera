@@ -1,4 +1,4 @@
-use app::User;
+use app::{Score, User};
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::storage;
@@ -164,8 +164,12 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .acting_as(&owner)
         .await
         .assert_download("scan.pdf");
+    let broken = Score::query()
+        .filter(Score::filename.eq("broken.musicxml"))
+        .first_or_fail()
+        .await?;
     assert_eq!(
-        app.get("/scores/3")
+        app.get(&format!("/scores/{}", broken.id))
             .acting_as(&owner)
             .await
             .bytes()
@@ -238,7 +242,7 @@ async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> 
             ),
         )
         .await
-        .assert_redirect_to("/#piece-1");
+        .assert_redirect_to("/scores/1/read?recognizing=1");
     app.post("/scores")
         .acting_as(&owner)
         .attach("score", Attachment::from_data(XML, "Rehearsal.musicxml"))
@@ -277,18 +281,20 @@ async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> 
         .await
         .assert_redirect();
     app.get("/").acting_as(&owner).await.assert_dont_see("Jazz");
-    app.get("/scores/2").acting_as(&owner).await.assert_ok();
+    let rehearsal = Score::query()
+        .filter(Score::piece_id.eq(2_u64))
+        .first_or_fail()
+        .await?;
+    let path = format!("/scores/{}", rehearsal.id);
+    app.get(&path).acting_as(&owner).await.assert_ok();
     let library = app.get("/").acting_as(&owner).await;
     let html = std::str::from_utf8(library.bytes().as_ref()).unwrap();
     assert!(html.find("#piece-2").unwrap() < html.find("#piece-1").unwrap());
-    app.post("/scores/2/delete")
+    app.post(&format!("{path}/delete"))
         .acting_as(&owner)
         .await
         .assert_redirect();
-    app.get("/scores/2")
-        .acting_as(&owner)
-        .await
-        .assert_not_found();
+    app.get(&path).acting_as(&owner).await.assert_not_found();
     app.post("/pieces/1/delete")
         .acting_as(&owner)
         .await

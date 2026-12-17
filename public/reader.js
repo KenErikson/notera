@@ -1,4 +1,6 @@
-import "./practice.js";
+import { manualTempo, usePdfTempo } from "./practice.js?v=11";
+// Load playback with the page so hard reloads include it even on slow score downloads.
+import { player, readMidi, scoreTempo } from "./player.js?v=11";
 const find = selector => document.querySelector(selector);
 const stage = find("#stage");
 const paper = find("#paper");
@@ -6,7 +8,7 @@ const status = find("#status");
 const { source, format } = document.body.dataset;
 let page = 1;
 let count = 0;
-let zoom = 1;
+let zoom = 100;
 let draw, pause, rendering, reflow;
 const pageKey = "notera-page:" + (source || location.pathname);
 function savedPage() {
@@ -26,7 +28,7 @@ function message(text) {
 function fit(width, height) {
   const padding = parseFloat(getComputedStyle(stage).padding) * 2;
   const scale = Math.min((stage.clientWidth - padding) / width, (stage.clientHeight - padding) / height);
-  paper.style.width = Math.max(1, width * scale * zoom) + "px";
+  paper.style.width = Math.max(1, width * scale * zoom / 100) + "px";
 }
 
 async function show(number, reset = true) {
@@ -76,16 +78,21 @@ async function pdf(bytes) {
   };
 }
 
-async function music(bytes) {
-  const [{default:init}, {VerovioToolkit}, {default:purify}, {player}] = await Promise.all([
+async function parseScore(bytes) {
+  const [{default:init}, {VerovioToolkit}, {default:purify}] = await Promise.all([
     import("/vendor/verovio-module.mjs"), import("/vendor/verovio.mjs"),
-    import("/vendor/purify.mjs"), import("/player.js"), import("/vendor/midi.js")
+    import("/vendor/purify.mjs"), import("/vendor/midi.js")
   ]);
   const xml = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "application/xml");
   if (xml.querySelector("parsererror")) throw new Error("Invalid MusicXML");
   xml.querySelectorAll("image,link").forEach(node => node.remove());
   xml.querySelectorAll("note").forEach((note,index) => note.setAttribute("id", "pitch-" + index));
   const toolkit = new VerovioToolkit(await init());
+  return {toolkit, xml, purify};
+}
+
+async function music(bytes) {
+  const {toolkit, xml, purify} = await parseScore(bytes);
   // Narrow staves give a phone more systems per page without shrinking the notes.
   const layout = () => {
     const ensemble = xml.querySelectorAll("score-part").length > 1 || Number(xml.querySelector("staves")?.textContent) > 1;
@@ -170,13 +177,13 @@ stage.addEventListener("touchend", event => {
 find("#prev").onclick = () => turn(-1);
 find("#next").onclick = () => turn(1);
 function magnify(value) {
-  zoom = Math.min(5, Math.max(.5, value));
-  find("#fit").textContent = zoom === 1 ? "Fit" : Math.round(100 * zoom) + "%";
+  zoom = Math.min(500, Math.max(50, value));
+  find("#fit").textContent = zoom === 100 ? "Fit" : zoom + "%";
   show(page, false);
 }
-find("#larger").onclick = () => magnify(zoom * 1.25);
-find("#smaller").onclick = () => magnify(zoom / 1.25);
-find("#fit").onclick = () => magnify(1);
+find("#larger").onclick = () => magnify(zoom + 10);
+find("#smaller").onclick = () => magnify(zoom - 10);
+find("#fit").onclick = () => magnify(100);
 find("#full").hidden = !document.fullscreenEnabled;
 find("#full").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.body.requestFullscreen();
 document.onfullscreenchange = () => {
@@ -262,4 +269,52 @@ if (versions) {
       buttons.forEach(button => button.disabled = false);
     }
   });
+}
+
+const recognition = find("#recognition");
+if (recognition) {
+  const uploaded = new URLSearchParams(location.search).has("recognizing");
+  if (uploaded) recognition.hidden = false;
+  recognition.querySelector("button").onclick = () => recognition.hidden = true;
+  const label = recognition.querySelector("span");
+  const bar = recognition.querySelector("progress");
+  async function checkRecognition() {
+    try {
+      const response = await fetch(source + "/recognition");
+      if (!response.ok) throw Error();
+      const state = await response.text();
+      if (state === "pending") {
+        setTimeout(checkRecognition, 1500);
+        return;
+      }
+      if (/^\d+$/.test(state)) {
+        const link = recognition.querySelector("a");
+        link.href = "/scores/" + state + "/read";
+        link.onclick = () => {
+          const bpm = manualTempo();
+          if (bpm) link.search = "?bpm=" + bpm;
+        };
+        link.hidden = false;
+        label.textContent = "MusicXML ready";
+        bar.hidden = true;
+        const xmlResponse = await fetch("/scores/" + state + "/revisions/0");
+        if (!xmlResponse.ok || xmlResponse.redirected) throw Error();
+        const {toolkit, xml} = await parseScore(new Uint8Array(await xmlResponse.arrayBuffer()));
+        try {
+          if (!toolkit.loadData(new XMLSerializer().serializeToString(xml))) throw Error();
+          usePdfTempo(scoreTempo(readMidi(toolkit), 0));
+        } finally {
+          toolkit.destroy();
+        }
+      } else if (state === "unavailable") {
+        label.textContent = "Couldn’t convert this PDF to MusicXML.";
+      } else {
+        throw Error();
+      }
+    } catch {
+      label.textContent = bar.hidden ? "Couldn’t read tempo." : "Couldn’t check MusicXML status.";
+    }
+    bar.hidden = true;
+  }
+  checkRecognition();
 }
