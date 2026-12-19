@@ -190,9 +190,55 @@ try {
   await tablet.getByRole("button", {name:"Sign in"}).click();
   await tablet.locator(".recent a", {hasText:"Resume study"}).click();
   await tablet.waitForSelector("#paper #" + anchor);
+  async function checkStand() {
+    await tablet.waitForSelector("body.stand #stand");
+    assert(await tablet.isHidden("header"));
+    assert(await tablet.isHidden("#transport"));
+    assert(await tablet.isHidden("#recognition"));
+    const bounds = await tablet.locator("#stage").boundingBox();
+    assert(bounds.y <= 64 && bounds.height >= tablet.viewportSize().height - 64);
+    for (const id of ["prev", "next", "larger", "smaller", "stand"]) {
+      const button = await tablet.locator("#" + id).boundingBox();
+      assert(button.width >= 44 && button.height >= 44);
+    }
+    const paper = await tablet.locator("#paper").boundingBox();
+    assert(paper.width <= bounds.width && paper.height <= bounds.height + 1);
+  }
+  await checkStand();
+  assert(await tablet.isVisible("#play"));
+  const staffHeight = () => tablet.locator("#paper .staff").first().evaluate(staff => {
+    const lines = staff.querySelectorAll(":scope > path");
+    return Math.abs(lines[4].getBoundingClientRect().y - lines[0].getBoundingClientRect().y);
+  });
+  await tablet.setViewportSize({width:1024,height:768});
+  await tablet.waitForTimeout(350);
+  await tablet.waitForSelector("#paper #" + anchor);
+  await checkStand();
+  const standHeight = await staffHeight();
+  await tablet.tap("#stand");
+  await tablet.waitForSelector("header");
+  await tablet.waitForTimeout(350);
+  const normalHeight = await staffHeight();
+  console.log("Landscape staff height in CSS pixels", {standHeight, normalHeight});
+  assert(standHeight > normalHeight);
+  assert(await tablet.isVisible("#transport #play"));
+  await tablet.tap("#stand");
+  await tablet.setViewportSize({width:768,height:1024});
+  await tablet.waitForTimeout(350);
+  await tablet.waitForSelector("#paper #" + anchor);
+  const turned = tablet.waitForResponse(response => response.url().endsWith("/position"));
+  await tablet.tap("#next");
+  assert.equal((await turned).status(), 204);
+  await tablet.setViewportSize({width:1024,height:768});
   await tablet.route("**/scores/2", serveScan);
   await tablet.goto("/scores/2/read");
   await tablet.waitForSelector("#paper canvas");
+  assert.equal(await tablet.textContent("#pages"), "2 / 2");
+  await checkStand();
+  assert(await tablet.isHidden("#play"));
+  await tablet.setViewportSize({width:768,height:1024});
+  await tablet.waitForTimeout(350);
+  await checkStand();
   assert.equal(await tablet.textContent("#pages"), "2 / 2");
   await tablet.close();
   assert.deepEqual(errors,[]);

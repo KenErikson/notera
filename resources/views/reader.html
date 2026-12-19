@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% set brand = app_name if app_name and app_name != "Laravel" else "Notera" %}
 <title>{% if catalog_id %}OpenScore{% else %}{{ piece.title }}{% endif %} · {{ brand }}</title>
-<link rel="stylesheet" href="/reader.css?v=6">
+<link rel="stylesheet" href="/reader.css?v=7">
 </head>
 {% if catalog_id %}
 <body data-catalog="{{ catalog_id }}" data-format="MusicXML">
@@ -41,6 +41,7 @@
     <button id="fit" title="Reset zoom">Fit</button>
     <button id="larger" aria-label="Zoom in">+</button>
   </div>
+  <button id="stand" aria-pressed="false">Stand view</button>
   <button id="practice" aria-expanded="false" aria-controls="practice-tools">Practice</button>
   <button id="full">Full screen</button>
   {% if not catalog_id and score.status == "PDF" %}

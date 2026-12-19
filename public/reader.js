@@ -12,12 +12,16 @@ let zoom = 100;
 let draw, pause, preload, reflow;
 const pageKey = "notera-page:" + (source || location.pathname);
 const position = find("#position");
-let pageForNote;
+let pageForNote, readingAnchor;
 function savedPage() {
   if (position) {
     const {page, note} = position.dataset;
     const anchored = note && pageForNote?.("pitch-" + note);
-    return anchored > 0 && anchored <= count ? anchored : Math.min(Number(page), count);
+    if (anchored > 0 && anchored <= count) {
+      readingAnchor = "pitch-" + note;
+      return anchored;
+    }
+    return Math.min(Number(page), count);
   }
   try {
     const saved = Number(sessionStorage.getItem(pageKey));
@@ -51,6 +55,25 @@ function message(text) {
   status.textContent = text;
 }
 
+const stand = find("#stand");
+function setStand(enabled) {
+  document.body.classList.toggle("stand", enabled);
+  stand.textContent = enabled ? "Controls" : "Stand view";
+  stand.setAttribute("aria-pressed", String(enabled));
+  const play = find("#play");
+  if (enabled) {
+    if (find("#editor")?.hidden === false) find("#versions").click();
+    stand.before(play);
+  }
+  else find("#transport").prepend(play);
+}
+if (stand) {
+  stand.onclick = () => setStand(!document.body.classList.contains("stand"));
+  if (matchMedia("(pointer: coarse) and (min-width: 640px) and (min-height: 600px)").matches) {
+    setStand(true);
+  }
+}
+
 function fittedWidth(width, height) {
   const padding = parseFloat(getComputedStyle(stage).padding) * 2;
   const scale = Math.min((stage.clientWidth - padding) / width, (stage.clientHeight - padding) / height);
@@ -73,6 +96,7 @@ async function show(number, reset = true) {
         if (generation === request) preload(number + 1);
       });
     }
+    if (reset || !readingAnchor) readingAnchor = paper.querySelector(".note")?.id;
     if (reset) remember(number);
     if (reset) stage.scrollTo(0, 0);
   } catch (error) {
@@ -155,8 +179,13 @@ async function music(bytes) {
   // Narrow staves give a phone more systems per page without shrinking the notes.
   const layout = () => {
     const ensemble = xml.querySelectorAll("score-part").length > 1 || Number(xml.querySelector("staves")?.textContent) > 1;
-    const pageWidth = Math.round(Math.max(ensemble ? 1260 : 840, Math.min(2100, innerWidth * 2.1)));
-    const ratio = Math.min(1.6, Math.max(.62, (innerHeight - 160) / innerWidth));
+    const padding = parseFloat(getComputedStyle(stage).padding) * 2;
+    const width = Math.max(1, stage.clientWidth - padding);
+    const height = stage.clientHeight - padding;
+    // Use fewer measures per line at the stand so the staff reads from farther away.
+    const density = document.body.classList.contains("stand") ? 1.65 : 2.1;
+    const pageWidth = Math.round(Math.max(ensemble ? 1260 : 840, Math.min(2100, width * density)));
+    const ratio = Math.min(1.6, Math.max(.62, height / width));
     return {pageWidth, pageHeight:Math.max(900, Math.round(pageWidth * ratio))};
   };
   let dimensions = layout();
@@ -172,10 +201,11 @@ async function music(bytes) {
   reflow = () => {
     const next = layout();
     if (next.pageWidth === dimensions.pageWidth && next.pageHeight === dimensions.pageHeight) return;
-    const anchor = paper.querySelector(".playing, .note")?.id;
+    // Retain the same note through successive layouts, even if it moves mid-page.
+    readingAnchor = paper.querySelector(".note.playing")?.id || readingAnchor;
     dimensions = next;
     relayout(next);
-    page = (anchor && toolkit.getPageWithElement(anchor)) || Math.min(page, count);
+    page = (readingAnchor && pageForNote(readingAnchor)) || Math.min(page, count);
   };
   purify.addHook("uponSanitizeAttribute", (_, attr) => {
     if (attr.attrName.endsWith("href") && !attr.attrValue.startsWith("#")) attr.keepAttr = false;
