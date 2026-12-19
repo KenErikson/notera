@@ -218,10 +218,14 @@ document.addEventListener("drop", event => {
       {{ csrf_field() }}<button class="delete">Delete score</button>
     </form>
   <ul>
-    {% for score in scores[piece.id|string]|default([]) %}
+    {% set files = scores[piece.id|string]|default([]) %}
+    {% set single_pdf = files|selectattr("status", "eq", "PDF")|length == 1 %}
+    {% set single_xml = files|selectattr("status", "eq", "MusicXML")|length == 1 %}
+    {% for score in files %}
     <li class="row"><a href="/scores/{{ piece.id }}/files/{{ score.id }}/download" download>{{ score.filename }}</a>
       {% if score.status in ["PDF","MusicXML"] %}
-      <a href="/scores/{{ piece.id }}/files/{{ score.id }}">Open {{ score.status }}</a>
+      {% set single = single_pdf if score.status == "PDF" else single_xml %}
+      <a href="/scores/{{ piece.id }}/{% if single %}{{ score.status|lower }}{% else %}files/{{ score.id }}{% endif %}">Open {{ score.status }}</a>
       {% endif %}
       {% if score.status == "PDF" %}
       <a href="/scores/{{ piece.id }}/files/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>

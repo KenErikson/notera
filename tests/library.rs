@@ -108,6 +108,8 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .acting_as(&owner)
         .await
         .assert_see("scan.pdf")
+        .assert_see_html(r#"href="/scores/1/pdf">Open PDF</a>"#)
+        .assert_see_html(r#"href="/scores/1/musicxml">Open MusicXML</a>"#)
         .assert_see("/scores/1/files/2/preview")
         .assert_see("could not read MusicXML");
     app.get("/scores/1/files/2")
@@ -225,6 +227,33 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .acting_as(&other)
         .await
         .assert_not_found();
+    app.post("/pieces/1/scores")
+        .acting_as(&owner)
+        .attach(
+            "score",
+            Attachment::from_data(
+                include_bytes!("../fixtures/rehearsal.pdf").as_slice(),
+                "second.pdf",
+            ),
+        )
+        .await
+        .assert_redirect();
+    app.get("/scores/1/edit")
+        .acting_as(&owner)
+        .await
+        .assert_see_html(r#"href="/scores/1/files/2">Open PDF</a>"#)
+        .assert_see_html(r#"href="/scores/1/files/4">Open PDF</a>"#)
+        .assert_see_html(r#"href="/scores/1/musicxml">Open MusicXML</a>"#);
+    app.post("/pieces/1/scores")
+        .acting_as(&owner)
+        .attach("score", Attachment::from_data(XML, "second.musicxml"))
+        .await
+        .assert_redirect();
+    app.get("/")
+        .acting_as(&owner)
+        .await
+        .assert_see_html(r#"href="/scores/1/files/1">Open MusicXML</a>"#)
+        .assert_see_html(r#"href="/scores/1/files/5">Open MusicXML</a>"#);
     app.post("/logout")
         .with_cookies_from(&login)
         .await
