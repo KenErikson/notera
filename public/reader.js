@@ -1,6 +1,6 @@
 import { manualTempo, usePdfTempo } from "./practice.js?v=11";
 // Load playback with the page so hard reloads include it even on slow score downloads.
-import { player, readMidi, scoreTempo } from "./player.js?v=11";
+import { player, readMidi, scoreTempo } from "./player.js?v=12";
 const find = selector => document.querySelector(selector);
 const stage = find("#stage");
 const paper = find("#paper");

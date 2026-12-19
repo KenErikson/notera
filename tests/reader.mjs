@@ -151,6 +151,7 @@ try {
   }));
   await page.reload();
   await page.waitForSelector("#transport:not([hidden])");
+  assert.equal(await page.innerText("#speed-controls label"), "BPM");
   assert.equal(await page.inputValue("#speed"), "120");
   await page.fill("#speed", "90");
   await page.locator("#speed").blur();

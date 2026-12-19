@@ -28,9 +28,8 @@ export function player(toolkit, follow) {
     else clock.after(controls);
   }
   controls.innerHTML = `
-    <label for="speed">Speed</label>
+    <label for="speed">BPM</label>
     <input id="speed" type="number" min="1" step="1">
-    BPM
   `;
   const speed = controls.querySelector("#speed");
   const seek = document.querySelector("#seek");
@@ -260,7 +259,7 @@ export function player(toolkit, follow) {
 
   play.onclick = () => playing || loading ? pause() : prepare();
   speed.onblur = () => showTempo(time());
-  addTempoButtons(speed, "speed", "slower", "faster");
+  addTempoButtons(speed, "playback tempo", "slower", "faster");
   speed.onchange = applySpeed;
   function applySpeed() {
     const bpm = speed.valueAsNumber;
