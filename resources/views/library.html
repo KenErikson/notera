@@ -165,7 +165,7 @@ document.addEventListener("drop", event => {
   <h2>Recent</h2>
   <div class="recent">
     {% for item in recent %}
-    <a data-piece="#piece-{{ item.id }}" href="{% if primary[item.id|string] %}/scores/{{ primary[item.id|string] }}/read{% else %}#piece-{{ item.id }}{% endif %}">{{ item.title }}</a>
+    <a data-piece="#piece-{{ item.id }}" href="{% if primary[item.id|string] %}/scores/{{ item.id }}/file/{{ primary[item.id|string] }}{% else %}#piece-{{ item.id }}{% endif %}">{{ item.title }}</a>
     {% endfor %}
   </div>
 </section>
@@ -195,7 +195,7 @@ document.addEventListener("drop", event => {
   <div class="row">
     <h2>{{ piece.title }}</h2>
     {% if primary[piece.id|string] %}
-    <a class="open-score" href="/scores/{{ primary[piece.id|string] }}/read">Open score →</a>
+    <a class="open-score" href="/scores/{{ piece.id }}/file/{{ primary[piece.id|string] }}">Open score →</a>
     {% endif %}
   </div>
   {% if piece.tags %}<small>{{ piece.tags }}</small>{% endif %}
@@ -216,14 +216,14 @@ document.addEventListener("drop", event => {
     </form>
   <ul>
     {% for score in scores[piece.id|string]|default([]) %}
-    <li class="row"><a href="/scores/{{ score.id }}" download>{{ score.filename }}</a>
+    <li class="row"><a href="/scores/{{ piece.id }}/file/{{ score.id }}/original" download>{{ score.filename }}</a>
       {% if score.status in ["PDF","MusicXML"] %}
-      <a href="/scores/{{ score.id }}/read">Open {{ score.status }}</a>
+      <a href="/scores/{{ piece.id }}/file/{{ score.id }}">Open {{ score.status }}</a>
       {% endif %}
       {% if score.status == "PDF" %}
-      <a href="/scores/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>
+      <a href="/scores/{{ piece.id }}/file/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>
       {% else %}<small>{{ score.status }}</small>{% endif %}
-      <form method="post" action="/scores/{{ score.id }}/delete" data-confirm="Delete only “{{ score.filename }}”? The score will stay in your library.">
+      <form method="post" action="/scores/{{ piece.id }}/file/{{ score.id }}/delete" data-confirm="Delete only “{{ score.filename }}”? The score will stay in your library.">
         {{ csrf_field() }}<button class="delete" aria-label="Delete file {{ score.filename }}">Delete file</button>
       </form>
     </li>

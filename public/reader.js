@@ -370,7 +370,7 @@ if (recognition) {
   const bar = recognition.querySelector("progress");
   async function checkRecognition() {
     try {
-      const response = await fetch(source + "/recognition");
+      const response = await fetch(location.pathname + "/recognition");
       if (!response.ok) throw Error();
       const state = await response.text();
       if (state === "pending") {
@@ -379,7 +379,7 @@ if (recognition) {
       }
       if (/^\d+$/.test(state)) {
         const link = recognition.querySelector("a");
-        link.href = "/scores/" + state + "/read";
+        link.href = new URL(state, location.href);
         link.onclick = () => {
           const bpm = manualTempo();
           if (bpm) link.search = "?bpm=" + bpm;
@@ -387,7 +387,7 @@ if (recognition) {
         link.hidden = false;
         label.textContent = "MusicXML ready";
         bar.hidden = true;
-        const xmlResponse = await fetch("/scores/" + state + "/revisions/0");
+        const xmlResponse = await fetch(new URL(state + "/revisions/0", location.href));
         if (!xmlResponse.ok || xmlResponse.redirected) throw Error();
         const {toolkit, xml} = await parseScore(new Uint8Array(await xmlResponse.arrayBuffer()));
         try {

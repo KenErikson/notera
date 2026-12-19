@@ -52,6 +52,6 @@ docker compose run --rm --no-deps -T app tar -C /app/storage -xf - <"$work/backu
 start
 request '/?q=winter' >"$work/library"
 grep -q Etude "$work/library"
-request /scores/1 >"$work/download"
+request /scores/1/file/1/original >"$work/download"
 cmp "$fixture" "$work/download"
 echo "HTTP origin and Compose volume restore passed."

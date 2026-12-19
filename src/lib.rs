@@ -78,12 +78,12 @@ fn routes(route: &mut Router) {
     route.post("/pieces", add_piece);
     route.post("/pieces/{id}", edit_piece);
     route.post("/pieces/{id}/delete", delete_piece);
-    route.post("/scores/{id}/delete", delete_file);
+    route.post("/scores/{piece}/file/{id}/delete", delete_file);
     route.post("/pieces/{id}/scores", upload);
     revisions::routes(route);
-    route.get("/scores/{id}", download);
-    route.get("/scores/{id}/recognition", recognition);
-    route.get("/scores/{id}/preview", preview_pdf);
+    route.get("/scores/{piece}/file/{id}/original", download);
+    route.get("/scores/{piece}/file/{id}/recognition", recognition);
+    route.get("/scores/{piece}/file/{id}/preview", preview_pdf);
 }
 
 fn trusted_login_peer(addr: SocketAddr, headers: &HeaderMap, networks: &str, url: &str) -> bool {
@@ -292,15 +292,11 @@ async fn delete_piece(
 
 async fn delete_file(
     user: Authenticated<User>,
-    Params(id): Params<u64>,
+    Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<Redirect> {
     let path = laravel::db::transaction(async |_| {
-        let file = Score::query()
-            .filter(Score::id.eq(id) & Score::user_id.eq(user.id))
-            .first_or_fail()
-            .await?;
+        let file = revisions::attachment(user.id, piece_id, id).await?;
         let path = file.path.clone();
-        let piece_id = file.piece_id;
         file.delete().await?;
         mark_recent(user.id, piece_id, None).await?;
         Ok(path)
@@ -472,13 +468,13 @@ async fn save_score(
     })
     .await;
     match saved {
-        Ok((_, score_id)) if status == "PDF" => {
+        Ok((id, score_id)) if status == "PDF" => {
             omr::start(user_id, score_id, path, filename);
             if batch {
                 return Ok(Redirect::to("/"));
             }
             Ok(Redirect::to(format!(
-                "/scores/{score_id}/read?recognizing=1"
+                "/scores/{id}/file/{score_id}?recognizing=1"
             )))
         }
         Ok((id, _)) if piece_id.is_none() => Ok(Redirect::to(format!("/#piece-{id}"))),
@@ -492,9 +488,9 @@ async fn save_score(
 
 async fn recognition(
     user: Authenticated<User>,
-    Params(id): Params<u64>,
+    Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<Response> {
-    let score = revisions::owned_score(user.id, id).await?;
+    let score = revisions::attachment(user.id, piece_id, id).await?;
     if score.status != "PDF" {
         return Err(laravel::abort(404));
     }
@@ -524,12 +520,12 @@ async fn discover(_user: Authenticated<User>, Params(id): Params<u64>) -> View {
 
 async fn preview_pdf(
     user: Authenticated<User>,
-    Params(id): Params<u64>,
+    Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<Response> {
-    let score = Score::query()
-        .filter(Score::id.eq(id) & Score::user_id.eq(user.id) & Score::status.eq("PDF"))
-        .first_or_fail()
-        .await?;
+    let score = revisions::attachment(user.id, piece_id, id).await?;
+    if score.status != "PDF" {
+        return Err(laravel::abort(404));
+    }
     let bytes = storage::disk("local")?.get(&score.path).await?;
     mark_recent(user.id, score.piece_id, Some(score.id)).await?;
     Ok((
@@ -550,12 +546,9 @@ async fn preview_pdf(
 
 async fn download(
     user: Authenticated<User>,
-    Params(id): Params<u64>,
+    Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<FileResponse> {
-    let score = Score::query()
-        .filter(Score::id.eq(id) & Score::user_id.eq(user.id))
-        .first_or_fail()
-        .await?;
+    let score = revisions::attachment(user.id, piece_id, id).await?;
     mark_recent(user.id, score.piece_id, Some(score.id)).await?;
     Ok(storage::disk("local")?
         .download(&score.path)?

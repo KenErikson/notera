@@ -51,10 +51,10 @@ try {
   const pdf = await scan.pdf();
   await scan.close();
   const serveScan = route => route.fulfill({body:pdf, contentType:"application/pdf"});
-  await page.route("**/scores/2", serveScan);
-  await page.goto("/scores/2/read");
+  await page.route("**/scores/1/file/2/original", serveScan);
+  await page.goto("/scores/1/file/2");
   await page.waitForSelector("canvas");
-  const savedScan = page.waitForResponse(response => response.url().endsWith("/scores/2/position"));
+  const savedScan = page.waitForResponse(response => response.url().endsWith("/scores/1/file/2/position"));
   await page.keyboard.press("PageDown");
   assert.equal((await savedScan).status(), 204);
   assert.equal(await deployed.getAttribute("datetime"), stamp);
@@ -65,11 +65,11 @@ try {
   await page.click("#smaller");
   assert.equal(await page.innerText("#fit"), "110%");
   await page.click("#library");
-  assert.equal(await page.getAttribute(".recent a","href"), "/scores/2/read");
+  assert.equal(await page.getAttribute(".recent a","href"), "/scores/1/file/2");
 
-  await page.goto("/scores/1/read");
+  await page.goto("/scores/1/file/1");
   await page.waitForSelector("#paper .note");
-  assert.equal(await page.getAttribute("body","data-source"), "/scores/1/revisions/2");
+  assert.equal(await page.getAttribute("body","data-source"), "/scores/1/file/1/revisions/2");
   assert.equal(await page.locator("#paper .note").count(),13);
   assert.equal(await page.locator("#paper .staff > path").first().evaluate(path => getComputedStyle(path).stroke), "rgb(0, 0, 0)");
   await page.evaluate(() => {
@@ -130,13 +130,13 @@ try {
   await page.click("#versions");
   await page.selectOption("select[name=parent]", "0");
   await page.click('button[value="select"]');
-  await page.waitForSelector('body[data-source="/scores/1"] #paper .note');
+  await page.waitForSelector('body[data-source="/scores/1/file/1/original"] #paper .note');
   await page.click("#versions");
   assert.equal(await page.inputValue("#volume"), "35");
   await page.locator("#paper .notehead").first().click();
   await page.click('#pitch button[value="1"]');
-  await page.waitForSelector('body[data-source="/scores/1/revisions/3"] #paper .note');
-  await page.route("**/scores/1/revisions/3", route => route.fulfill({
+  await page.waitForSelector('body[data-source="/scores/1/file/1/revisions/3"] #paper .note');
+  await page.route("**/scores/1/file/1/revisions/3", route => route.fulfill({
     path: new URL("../fixtures/repeat.musicxml", import.meta.url).pathname,
     contentType: "application/xml"
   }));
@@ -166,7 +166,7 @@ try {
     }, seconds);
     assert.equal(await page.locator("#paper .note.playing").getAttribute("id"), "pitch-" + index);
   }
-  await page.unroute("**/scores/1/revisions/3");
+  await page.unroute("**/scores/1/file/1/revisions/3");
   await testBatchUpload(page);
   await page.goto("/");
   await page.click("#upload-toggle");
@@ -230,8 +230,8 @@ try {
   await tablet.tap("#next");
   assert.equal((await turned).status(), 204);
   await tablet.setViewportSize({width:1024,height:768});
-  await tablet.route("**/scores/2", serveScan);
-  await tablet.goto("/scores/2/read");
+  await tablet.route("**/scores/1/file/2/original", serveScan);
+  await tablet.goto("/scores/1/file/2");
   await tablet.waitForSelector("#paper canvas");
   assert.equal(await tablet.textContent("#pages"), "2 / 2");
   await checkStand();

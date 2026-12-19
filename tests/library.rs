@@ -81,7 +81,10 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .with_cookies_from(&login)
         .await
         .assert_see("study.musicxml");
-    let file = app.get("/scores/1").with_cookies_from(&login).await;
+    let file = app
+        .get("/scores/1/file/1/original")
+        .with_cookies_from(&login)
+        .await;
     file.assert_ok().assert_download("study.musicxml");
     assert_eq!(file.bytes().as_ref(), XML);
 
@@ -105,9 +108,17 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .acting_as(&owner)
         .await
         .assert_see("scan.pdf")
-        .assert_see("/scores/2/preview")
+        .assert_see("/scores/1/file/2/preview")
         .assert_see("could not read MusicXML");
-    let preview = app.get("/scores/2/preview").acting_as(&owner).await;
+    app.get("/scores/2/read")
+        .acting_as(&owner)
+        .await
+        .assert_redirect_to("/scores/1/file/2");
+    app.get("/scores/1/file/2")
+        .acting_as(&owner)
+        .await
+        .assert_see_html(r#"data-source="/scores/1/file/2/original""#);
+    let preview = app.get("/scores/1/file/2/preview").acting_as(&owner).await;
     preview
         .assert_ok()
         .assert_header("content-type", "application/pdf")
@@ -117,15 +128,15 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         preview.bytes().as_ref(),
         include_bytes!("../fixtures/rehearsal.pdf")
     );
-    app.get("/scores/2/preview")
+    app.get("/scores/1/file/2/preview")
         .acting_as(&other)
         .await
         .assert_not_found();
-    app.get("/scores/1/preview")
+    app.get("/scores/1/file/1/preview")
         .acting_as(&owner)
         .await
         .assert_not_found();
-    app.get("/scores/2/preview")
+    app.get("/scores/1/file/2/preview")
         .await
         .assert_redirect_to("/login");
     app.post("/pieces/1")
@@ -160,7 +171,7 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .await
         .assert_see("Nocturne")
         .assert_see("scan.pdf");
-    app.get("/scores/2")
+    app.get("/scores/1/file/2/original")
         .acting_as(&owner)
         .await
         .assert_download("scan.pdf");
@@ -169,7 +180,7 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .first_or_fail()
         .await?;
     assert_eq!(
-        app.get(&format!("/scores/{}", broken.id))
+        app.get(&format!("/scores/1/file/{}/original", broken.id))
             .acting_as(&owner)
             .await
             .bytes()
@@ -177,13 +188,15 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         include_bytes!("../fixtures/truncated.musicxml")
     );
 
-    app.get("/scores/1").await.assert_redirect_to("/login");
+    app.get("/scores/1/file/1/original")
+        .await
+        .assert_redirect_to("/login");
     app.get("/")
         .acting_as(&other)
         .await
         .assert_ok()
         .assert_dont_see("study.musicxml");
-    app.get("/scores/1")
+    app.get("/scores/1/file/1/original")
         .acting_as(&other)
         .await
         .assert_not_found();
@@ -242,7 +255,7 @@ async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> 
             ),
         )
         .await
-        .assert_redirect_to("/scores/1/read?recognizing=1");
+        .assert_redirect_to("/scores/1/file/1?recognizing=1");
     app.post("/scores")
         .acting_as(&owner)
         .attach("score", Attachment::from_data(XML, "Rehearsal.musicxml"))
@@ -252,16 +265,16 @@ async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> 
         .acting_as(&owner)
         .await
         .assert_see_html("<h2>Study No. 2</h2>")
-        .assert_see_html("href=\"/scores/1/read\"")
+        .assert_see_html("href=\"/scores/1/file/1\"")
         .assert_see("Open score")
         .assert_see_html("<h2>Rehearsal</h2>")
-        .assert_see("/scores/1/preview");
+        .assert_see("/scores/1/file/1/preview");
     let other = create!(User {
         email: "someone@example.com",
         password: "example-password",
     })
     .await?;
-    for path in ["/pieces/1/delete", "/scores/1/delete"] {
+    for path in ["/pieces/1/delete", "/scores/1/file/1/delete"] {
         app.post(path).acting_as(&other).await.assert_not_found();
     }
     app.post("/pieces/1")
@@ -285,7 +298,13 @@ async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> 
         .filter(Score::piece_id.eq(2_u64))
         .first_or_fail()
         .await?;
-    let path = format!("/scores/{}", rehearsal.id);
+    for url in [
+        format!("/scores/1/file/{}", rehearsal.id),
+        format!("/scores/1/file/{}/original", rehearsal.id),
+    ] {
+        app.get(&url).acting_as(&owner).await.assert_not_found();
+    }
+    let path = format!("/scores/2/file/{}", rehearsal.id);
     app.get(&path).acting_as(&owner).await.assert_ok();
     let library = app.get("/").acting_as(&owner).await;
     let html = std::str::from_utf8(library.bytes().as_ref()).unwrap();
@@ -299,7 +318,7 @@ async fn upload_creates_a_titled_piece(app: Application) -> laravel::Result<()> 
         .acting_as(&owner)
         .await
         .assert_redirect();
-    app.get("/scores/1")
+    app.get("/scores/1/file/1/original")
         .acting_as(&owner)
         .await
         .assert_not_found();
@@ -332,21 +351,21 @@ async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::R
             .assert_redirect();
     }
     let bookmark = [("revision", "0"), ("page", "2"), ("note", "9")];
-    app.post("/scores/1/position")
+    app.post("/scores/1/file/1/position")
         .acting_as(&other)
         .form(bookmark)
         .await
         .assert_not_found();
-    app.post("/scores/1/position")
+    app.post("/scores/1/file/1/position")
         .acting_as(&owner)
         .form(bookmark)
         .await
         .assert_status(204);
-    app.get("/scores/1/read")
+    app.get("/scores/1/file/1")
         .acting_as(&owner)
         .await
         .assert_see_html(r#"data-page="2" data-note="9""#);
-    let endpoint = "/scores/1/revisions";
+    let endpoint = "/scores/1/file/1/revisions";
     let up = [
         ("parent", "0"),
         ("operation", "transpose"),
@@ -362,28 +381,28 @@ async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::R
         .form(up)
         .await
         .assert_redirect();
-    app.post("/scores/1/position")
+    app.post("/scores/1/file/1/position")
         .acting_as(&owner)
         .form(bookmark)
         .await
         .assert_status(409);
-    app.get("/scores/1/read")
+    app.get("/scores/1/file/1")
         .acting_as(&owner)
         .await
         .assert_see_html(r#"data-page="1" data-note="""#);
-    app.get("/scores/1/read")
+    app.get("/scores/1/file/1")
         .acting_as(&other)
         .await
         .assert_not_found();
-    app.get("/scores/1/revisions/1")
+    app.get("/scores/1/file/1/revisions/1")
         .acting_as(&other)
         .await
         .assert_not_found();
-    app.get("/scores/2/revisions/1")
+    app.get("/scores/2/file/2/revisions/1")
         .acting_as(&other)
         .await
         .assert_not_found();
-    app.post("/scores/2/revisions")
+    app.post("/scores/2/file/2/revisions")
         .acting_as(&other)
         .form([("parent", "1"), ("operation", "select")])
         .await
@@ -403,16 +422,16 @@ async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::R
         ])
         .await
         .assert_redirect();
-    app.get("/scores/1/read")
+    app.get("/scores/1/file/1")
         .acting_as(&owner)
         .await
         .assert_see("v1 · Transpose")
         .assert_see("v2 · Note");
-    app.get("/scores/1/revisions/1")
+    app.get("/scores/1/file/1/revisions/1")
         .acting_as(&owner)
         .await
         .assert_see_html("<fifths>2</fifths>");
-    app.get("/scores/1/revisions/2")
+    app.get("/scores/1/file/1/revisions/2")
         .acting_as(&owner)
         .await
         .assert_see_html("<step>C</step><alter>1</alter>");
@@ -426,19 +445,19 @@ async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::R
         ])
         .await
         .assert_status(422);
-    app.get("/scores/1/read")
+    app.get("/scores/1/file/1")
         .acting_as(&owner)
         .await
-        .assert_see_html("data-source=\"/scores/1/revisions/2\"");
+        .assert_see_html("data-source=\"/scores/1/file/1/revisions/2\"");
     assert_eq!(
-        app.get("/scores/1")
+        app.get("/scores/1/file/1/original")
             .acting_as(&owner)
             .await
             .bytes()
             .as_ref(),
         XML
     );
-    app.post("/scores/1/delete")
+    app.post("/scores/1/file/1/delete")
         .acting_as(&owner)
         .await
         .assert_redirect();

@@ -14,10 +14,11 @@ struct Revision {
 }
 
 pub fn routes(route: &mut Router) {
-    route.get("/scores/{id}/read", reader);
-    route.post("/scores/{id}/position", save_position);
-    route.post("/scores/{id}/revisions", revise);
-    route.get("/scores/{id}/revisions/{version}", export);
+    route.get("/scores/{piece}/read", legacy_reader);
+    route.get("/scores/{piece}/file/{id}", reader);
+    route.post("/scores/{piece}/file/{id}/position", save_position);
+    route.post("/scores/{piece}/file/{id}/revisions", revise);
+    route.get("/scores/{piece}/file/{id}/revisions/{version}", export);
 }
 
 pub(super) async fn owned_score(user_id: u64, id: u64) -> laravel::Result<Score> {
@@ -25,6 +26,14 @@ pub(super) async fn owned_score(user_id: u64, id: u64) -> laravel::Result<Score>
         .filter(Score::id.eq(id) & Score::user_id.eq(user_id))
         .first_or_fail()
         .await
+}
+
+pub(super) async fn attachment(user_id: u64, piece_id: u64, id: u64) -> laravel::Result<Score> {
+    let score = owned_score(user_id, id).await?;
+    if score.piece_id != piece_id {
+        return Err(laravel::abort(404));
+    }
+    Ok(score)
 }
 
 async fn snapshot(score: &Score, version: u64) -> laravel::Result<String> {
@@ -52,10 +61,10 @@ struct Position {
 
 async fn save_position(
     user: Authenticated<User>,
-    Params(id): Params<u64>,
+    Params((piece_id, id)): Params<(u64, u64)>,
     Valid(position): Valid<Position>,
 ) -> laravel::Result<Response> {
-    let score = owned_score(user.id, id).await?;
+    let score = attachment(user.id, piece_id, id).await?;
     if position.revision != score.active_revision {
         return Err(laravel::abort(409));
     }
@@ -80,8 +89,22 @@ async fn save_position(
     Ok(laravel::http::StatusCode::NO_CONTENT.into_response())
 }
 
-async fn reader(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
-    let score = owned_score(user.id, id).await?;
+async fn legacy_reader(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Redirect> {
+    let file = owned_score(user.id, id).await?;
+    Ok(Redirect::to(format!(
+        "/scores/{}/file/{}",
+        file.piece_id, file.id
+    )))
+}
+
+async fn reader(
+    user: Authenticated<User>,
+    Params((piece_id, id)): Params<(u64, u64)>,
+) -> laravel::Result<View> {
+    let score = attachment(user.id, piece_id, id).await?;
     let piece = owned_piece(user.id, score.piece_id).await?;
     mark_recent(user.id, piece.id, Some(score.id)).await?;
     let history = db::table("revisions")
@@ -111,9 +134,9 @@ async fn reader(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::
 
 async fn export(
     user: Authenticated<User>,
-    Params((id, version)): Params<(u64, u64)>,
+    Params((piece_id, id, version)): Params<(u64, u64, u64)>,
 ) -> laravel::Result<Response> {
-    let score = owned_score(user.id, id).await?;
+    let score = attachment(user.id, piece_id, id).await?;
     let xml = snapshot(&score, version).await?;
     Ok((
         [
@@ -142,10 +165,10 @@ struct Edit {
 
 async fn revise(
     user: Authenticated<User>,
-    Params(id): Params<u64>,
+    Params((piece_id, id)): Params<(u64, u64)>,
     Valid(form): Valid<Edit>,
 ) -> laravel::Result<Response> {
-    let mut score = owned_score(user.id, id).await?;
+    let mut score = attachment(user.id, piece_id, id).await?;
     let source = snapshot(&score, form.parent).await?;
     let interval = form.interval.unwrap_or_default();
     let command = match form.operation.as_str() {
@@ -203,5 +226,5 @@ async fn revise(
         Ok(())
     })
     .await?;
-    Ok(Redirect::to(format!("/scores/{id}/read")).into_response())
+    Ok(Redirect::to(format!("/scores/{piece_id}/file/{id}")).into_response())
 }
