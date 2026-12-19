@@ -1,0 +1,112 @@
+"""Run with the Python interpreter from homr's virtual environment."""
+import unittest
+import xml.etree.ElementTree as ET
+from unittest.mock import Mock, patch
+
+from src import refine_omr as omr
+
+
+class RecognitionTest(unittest.TestCase):
+    def test_beamed_repetition_requires_complete_bar(self):
+        measure = ET.fromstring('<measure>' + ''.join(
+            f'<note><pitch><step>{step}</step><octave>4</octave></pitch>'
+            '<duration>6</duration><voice>1</voice><type>quarter</type></note>'
+            for step in 'EFGA') + '<backup><duration>24</duration></backup></measure>')
+        marks = [('œ', i*15, (i%4-1)/2, 1) for i in range(8)]
+        beams = [(0,45), (60,105)]
+        original = ET.tostring(measure)
+        omr.rhythm(measure, marks[:-1], beams, 5, 6)
+        self.assertEqual(ET.tostring(measure), original)
+        omr.rhythm(measure, marks, beams, 5, 6)
+        self.assertEqual(''.join(n.text for n in measure.iter('step')), 'EFGAEFGA')
+        self.assertEqual([n.text for n in measure.iter('duration')], ['3']*8)
+        self.assertEqual([n.text for n in measure.iter('beam')], ['begin','continue','continue','end']*2)
+        self.assertIsNone(measure.find('backup'))
+
+    def test_rest_count_and_opening_tempo(self):
+        score = ET.fromstring('''<score-partwise><part><measure number="1" width="100">
+          <attributes><measure-style><multiple-rest>1</multiple-rest></measure-style></attributes>
+          <note><rest measure="yes"/><duration>16</duration></note></measure>
+          <measure number="1" width="100"><note><rest/><duration>16</duration></note></measure>
+          </part></score-partwise>''')
+        page = Mock()
+        page.get_textpage.return_value.get_text_bounded.return_value = 'q = 164'
+        with patch.object(omr, 'staff_rows', return_value=[(0,200,5,[('3',50,4.6,2)],[])]):
+            omr.refine([page], score)
+        self.assertEqual(score.findtext('.//multiple-rest'), '3')
+        self.assertEqual([m.get('number') for m in score.iter('measure')], ['1','2','3','4'])
+        self.assertEqual(score.find('part/measure/sound').get('tempo'), '164')
+        self.assertEqual(score.findtext('.//per-minute'), '164')
+
+    def test_disconnected_slur_preserves_short_slur_and_tie(self):
+        part = ET.fromstring('''<part><measure><note><notations><slur type="start"/>
+          <tied type="start"/><slur type="start" number="2"/></notations></note>
+          <note><notations><slur type="stop" number="2"/></notations></note></measure>'''
+          + '<measure><note><rest measure="yes"/></note></measure>'*9
+          + '<measure><note><notations><slur type="stop"/></notations></note></measure></part>')
+        omr.clean_slurs(part)
+        self.assertEqual([s.get('number') for s in part.iter('slur')], ['2','2'])
+        self.assertIsNotNone(part.find('.//tied'))
+
+    def test_rescan_must_fix_errors_without_losing_notes_or_repeats(self):
+        def scan(duration, repeat=True):
+            score = ET.fromstring(f"""<score-partwise><part><measure>
+              <attributes><divisions>1</divisions><time><beats>4</beats>
+              <beat-type>4</beat-type></time></attributes>
+              <note><pitch><step>A</step><octave>4</octave></pitch>
+              <duration>{duration}</duration></note></measure></part></score-partwise>""")
+            if repeat:
+                ET.SubElement(score.find(".//measure"), "repeat", direction="backward")
+            return score
+
+        first = scan(2)
+        self.assertEqual(omr.defects(first), 1)
+        self.assertEqual(omr.defects(scan(4)), 0)
+        self.assertTrue(omr.better_scan(first, scan(4)))
+        self.assertFalse(omr.better_scan(first, scan(2)))
+        self.assertFalse(omr.better_scan(first, scan(4, False)))
+        missing = scan(4)
+        missing.find(".//pitch").tag = "rest"
+        self.assertFalse(omr.better_scan(first, missing))
+        first.find(".//measure").set("implicit", "yes")
+        self.assertEqual(omr.defects(first), 0)
+
+    def test_conflicting_flat_glyphs_preserve_key_change(self):
+        def bar(fifths):
+            return ET.fromstring(f"""<measure><attributes><key><fifths>{fifths}</fifths>
+              </key></attributes><note><pitch><step>E</step><alter>-1</alter>
+              <octave>4</octave></pitch></note></measure>""")
+        flat = ("b", 20, 1.4, 2.4)
+        row = (0, 100, 5, [flat], [])
+        second = bar(-2)
+        systems = [[bar(-1)], [second]]
+        omr.check_flats([row, (0, 100, 5, [flat, flat], [])], systems)
+        self.assertEqual(second.findtext(".//fifths"), "-2")
+        omr.check_flats([row, row], systems)
+        self.assertEqual(second.findtext(".//fifths"), "-1")
+        self.assertIsNone(second.find(".//alter"))
+
+    def test_pdf_breaks_tie_and_vetoes_worse_scan(self):
+        def scan(step, duration=1):
+            return ET.fromstring(f"""<score-partwise><part><measure width="100">
+              <attributes><divisions>1</divisions><time><beats>1</beats>
+              <beat-type>4</beat-type></time></attributes>
+              <note><pitch><step>{step}</step><octave>4</octave></pitch>
+              <duration>{duration}</duration><type>quarter</type></note>
+              </measure></part></score-partwise>""")
+
+        rows = [(0, 100, 5, [("œ", 40, -.5, 1)], [])]
+        self.assertEqual(omr.pdf_errors(scan("F"), rows), 1)
+        self.assertEqual(omr.pdf_errors(scan("E"), rows), 0)
+        self.assertTrue(omr.better_scan(scan("F"), scan("E"), rows))
+        self.assertFalse(omr.better_scan(scan("E", 2), scan("F"), rows))
+        self.assertTrue(omr.better_scan(scan("E", 2), scan("F"), []))
+        self.assertFalse(omr.better_scan(scan("F"), scan("E"), []))
+
+    def test_pdf_sequence_survives_missing_rest(self):
+        row = (0, 100, 5, [("œ", 10, -.5, 1), ("‰", 20, 1, 2),
+                           ("œ", 30, 0, 1), ("3", 60, 4.5, 2)], [(10, 30)])
+        expected = omr.printed_events(row)
+        self.assertEqual(expected, [(0, "eighth"), ("rest", "eighth"),
+                                    (1, "eighth"), ("bars", "3")])
+        self.assertEqual(omr.distance(expected, expected[:1]+expected[2:]), 1)

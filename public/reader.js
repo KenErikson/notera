@@ -174,8 +174,28 @@ async function parseScore(bytes) {
   return {toolkit, xml, purify};
 }
 
+function simplifyNotation(xml) {
+  // Verovio uses the abbreviation on subsequent systems.
+  if (xml.querySelectorAll("score-part").length === 1) {
+    xml.querySelectorAll("score-part > part-abbreviation").forEach(node => node.remove());
+  }
+  for (const part of xml.querySelectorAll("score-partwise > part")) {
+    const current = new Map();
+    for (const clef of part.querySelectorAll("attributes > clef")) {
+      const staff = clef.getAttribute("number") || "1";
+      const value = name => clef.querySelector(name)?.textContent.trim();
+      const sign = value("sign");
+      const line = value("line");
+      const key = [sign, line, value("clef-octave-change") || "0"].join("/");
+      if (sign === "G" && line === "2" && current.get(staff) === key) clef.remove();
+      else current.set(staff, key);
+    }
+  }
+}
+
 async function music(bytes) {
   const {toolkit, xml, purify} = await parseScore(bytes);
+  simplifyNotation(xml);
   // Narrow staves give a phone more systems per page without shrinking the notes.
   const layout = () => {
     const ensemble = xml.querySelectorAll("score-part").length > 1 || Number(xml.querySelector("staves")?.textContent) > 1;

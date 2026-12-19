@@ -34,7 +34,47 @@ fn output(dir: &Path) -> Option<String> {
     (xml.len() as u64 <= LIMIT && notera_music::recognized_with_notes(&xml)).then_some(xml)
 }
 
-fn attempt(engine: &Path, audiveris: bool, pdf: &[u8]) -> Option<String> {
+// homr already ships PDFium in its virtual environment. Keep the original
+// export if the optional vector-PDF pass cannot run or produces invalid XML.
+fn refine(dir: &Path, xml: &str, baseline: Option<&str>) -> Option<(String, bool)> {
+    let path = std::env::var_os("PATH")?;
+    let homr =
+        std::env::split_paths(&path).find_map(|folder| folder.join("homr").canonicalize().ok())?;
+    let python = homr.with_file_name("python");
+    let refined = dir.join("refined");
+    fs::create_dir(&refined).ok()?;
+    fs::write(dir.join("raw.musicxml"), xml).ok()?;
+    if let Some(first) = baseline {
+        fs::write(refined.join("baseline"), first).ok()?;
+    }
+    let status = Command::new("timeout")
+        .current_dir(dir)
+        .args(["-k", "2s", "15s"])
+        .arg(python)
+        .args(["-I", "-c", include_str!("refine_omr.py")])
+        .args([
+            "input.pdf",
+            "raw.musicxml",
+            "refined/score.musicxml",
+            "--check",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    Some((output(&refined)?, refined.join("retry").exists()))
+}
+
+fn attempt(
+    engine: &Path,
+    audiveris: bool,
+    pdf: &[u8],
+    baseline: Option<&str>,
+) -> Option<(String, bool)> {
     let dir = tempfile::tempdir().ok()?;
     fs::write(dir.path().join("input.pdf"), pdf).ok()?;
     let mut command = Command::new("timeout");
@@ -51,24 +91,40 @@ fn attempt(engine: &Path, audiveris: bool, pdf: &[u8]) -> Option<String> {
             "-export",
             "-constant",
             "org.audiveris.omr.sheet.BookManager.useCompression=false",
-            "-output",
-            ".",
-            "--",
         ]);
+        if baseline.is_some() {
+            command.args([
+                "-constant",
+                "org.audiveris.omr.image.ImageLoading.pdfResolution=240",
+            ]);
+        }
+        command.args(["-output", ".", "--"]);
     } else {
         command.arg("--no-title");
     }
     if !command.arg("input.pdf").status().ok()?.success() {
         return None;
     }
-    output(dir.path())
+    let xml = output(dir.path())?;
+    if audiveris {
+        if let Some(result) = refine(dir.path(), &xml, baseline) {
+            return Some(result);
+        }
+        // Never substitute an unchecked retry for a usable first scan.
+        baseline.is_none().then_some((xml, false))
+    } else {
+        Some((xml, false))
+    }
 }
 
 fn recognize(pdf: &[u8], engines: [&Path; 2]) -> Option<(&'static str, String)> {
-    ["Audiveris", "homr"]
-        .into_iter()
-        .zip(engines)
-        .find_map(|(name, engine)| attempt(engine, name == "Audiveris", pdf).map(|xml| (name, xml)))
+    if let Some((first, retry)) = attempt(engines[0], true, pdf, None) {
+        if retry && let Some((better, _)) = attempt(engines[0], true, pdf, Some(&first)) {
+            return Some(("Audiveris", better));
+        }
+        return Some(("Audiveris", first));
+    }
+    attempt(engines[1], false, pdf, None).map(|(xml, _)| ("homr", xml))
 }
 
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
