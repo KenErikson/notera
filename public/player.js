@@ -11,7 +11,7 @@ export function scoreTempo(midi, seconds) {
 }
 
 // MIDI times are in score seconds. The audio clock advances in real seconds.
-export function player(toolkit, follow) {
+export function player(toolkit, follow, canScroll) {
   const midi = readMidi(toolkit);
   const notes = midi.tracks.flatMap(track => track.notes).sort((a,b) => a.time - b.time);
   if (!notes.length || !Number.isFinite(midi.duration)) throw new Error("No playable notes");
@@ -123,7 +123,8 @@ export function player(toolkit, follow) {
       if (!note) continue;
       note.classList.add("playing");
       const bounds = note.getBoundingClientRect();
-      if (playing && (bounds.bottom > innerHeight || bounds.top < document.querySelector("#stage").getBoundingClientRect().top)) {
+      const stage = document.querySelector("#stage").getBoundingClientRect();
+      if (playing && canScroll() && note.closest("#paper") && (bounds.bottom > stage.bottom || bounds.top < stage.top)) {
         note.scrollIntoView({block:"center",inline:"nearest"});
       }
     }
@@ -281,7 +282,7 @@ export function player(toolkit, follow) {
   }
   seek.oninput = () => jump(Number(seek.value));
   document.querySelector("#restart").onclick = () => jump(loopStart ?? 0);
-  document.querySelector("#paper").addEventListener("click", event => {
+  document.querySelector("#stage").addEventListener("click", event => {
     const note = event.target.closest(".note");
     if (note) {
       const ms = toolkit.getTimeForElement(note.id);

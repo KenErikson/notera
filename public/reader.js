@@ -1,15 +1,15 @@
 import { manualTempo, usePdfTempo } from "./practice.js?v=11";
 // Load playback with the page so hard reloads include it even on slow score downloads.
-import { player, readMidi, scoreTempo } from "./player.js?v=12";
+import { player, readMidi, scoreTempo } from "./player.js?v=13";
 const find = selector => document.querySelector(selector);
 const stage = find("#stage");
-const paper = find("#paper");
+let paper = find("#paper");
 const status = find("#status");
 const { source, format } = document.body.dataset;
 let page = 1;
 let count = 0;
 let zoom = 100;
-let draw, pause, preload, reflow;
+let draw, pause, reflow;
 const pageKey = "notera-page:" + (source || location.pathname);
 const position = find("#position");
 let pageForNote, readingAnchor;
@@ -80,32 +80,111 @@ function fittedWidth(width, height) {
   return Math.max(1, width * scale * zoom / 100);
 }
 
-async function show(number, reset = true) {
-  if (!draw || number < 1 || number > count) return;
+// Keep the full scroll range, but only render the selected sheet and its
+// neighbours. Measured heights survive eviction, including at high zoom.
+let sheets = [];
+const mounted = new Map();
+let padding = 0;
+let browsing = false;
+
+function topOf(number) {
+  return sheets[number - 1].offsetTop - padding;
+}
+
+function discard(number) {
+  const job = mounted.get(number);
+  job.cancelled = true;
+  job.task?.cancel();
+  mounted.delete(number);
+  sheets[number - 1].replaceChildren();
+}
+
+function mount(number) {
+  if (mounted.has(number)) return mounted.get(number).ready;
+  const slot = sheets[number - 1];
+  const job = {};
+  mounted.set(number, job);
+  job.ready = (async () => {
+    try {
+      const result = await draw(number, job);
+      if (job.cancelled) return;
+      const before = topOf(page);
+      slot.style.width = result.width + "px";
+      slot.style.height = "";
+      slot.replaceChildren(result.node);
+      slot.style.height = slot.offsetHeight + "px";
+      if (number < page) stage.scrollTop += topOf(page) - before;
+      return true;
+    } catch (error) {
+      if (job.cancelled) return;
+      mounted.delete(number);
+      if (page === number) {
+        console.error(error);
+        message("This page could not be displayed. Try opening the original.");
+      }
+    }
+  })();
+  return job.ready;
+}
+
+async function show(number, jump = true, save = true) {
+  if (!sheets[number - 1]) return;
   const request = ++generation;
+  paper.removeAttribute("id");
   page = number;
+  paper = sheets[page - 1];
+  paper.id = "paper";
   find("#prev").disabled = page === 1;
   find("#next").disabled = page === count;
   find("#pages").textContent = page + " / " + count;
-  try {
-    const result = await draw(number, request);
-    if (!result || generation !== request) return;
-    paper.replaceChildren(result);
-    if (preload && number < count) {
-      requestAnimationFrame(() => {
-        if (generation === request) preload(number + 1);
-      });
-    }
-    if (reset || !readingAnchor) readingAnchor = paper.querySelector(".note")?.id;
-    if (reset) remember(number);
-    if (reset) stage.scrollTo(0, 0);
-  } catch (error) {
-    if (generation === request) {
-      console.error(error);
-      message("This page could not be displayed. Try opening the original.");
-    }
+  for (const n of mounted.keys()) {
+    if (Math.abs(n - page) > 1) discard(n);
+  }
+  if (jump) stage.scrollTo(0, topOf(page));
+  if (!await mount(page) || request !== generation) return;
+  if (save || !readingAnchor) readingAnchor = paper.querySelector(".note")?.id;
+  if (save) remember(page);
+  requestAnimationFrame(() => {
+    if (request !== generation) return;
+    if (page < count) mount(page + 1);
+    if (page > 1) mount(page - 1);
+  });
+}
+
+async function rebuild(number, fraction = 0) {
+  for (const n of mounted.keys()) discard(n);
+  padding = parseFloat(getComputedStyle(stage).padding);
+  const height = Math.max(1, stage.clientHeight - 2 * padding);
+  sheets = Array.from({length:count}, (_, index) => {
+    const slot = document.createElement("div");
+    slot.className = "sheet";
+    slot.setAttribute("aria-label", "Page " + (index + 1));
+    slot.style.height = height + "px";
+    slot.style.minHeight = (index === count - 1 ? height : stage.clientHeight / 2) + "px";
+    return slot;
+  });
+  stage.replaceChildren(...sheets);
+  stage.scrollTop = topOf(number);
+  const target = sheets[number - 1];
+  await show(number, false, false);
+  if (fraction && paper === target) {
+    stage.scrollTop += Math.min(fraction * target.offsetHeight,
+      Math.max(0, target.offsetHeight - stage.clientHeight / 2));
   }
 }
+
+stage.addEventListener("scroll", () => {
+  if (!sheets.length) return;
+  // The page crossing the middle of the viewport becomes the resume point.
+  const middle = stage.scrollTop + stage.clientHeight / 2;
+  let low = 1, high = count;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (topOf(mid) <= middle) low = mid;
+    else high = mid - 1;
+  }
+  if (low !== page) show(low, false);
+}, {passive:true});
 
 async function pdf(bytes) {
   const pdfjs = await import("/vendor/pdf.mjs");
@@ -115,11 +194,9 @@ async function pdf(bytes) {
     standardFontDataUrl: "/vendor/standard_fonts/", wasmUrl: "/vendor/wasm/"
   }).promise;
   count = documentPDF.numPages;
-  // Keep only one pending page. A turn can join a render already in progress.
-  let pending;
-  async function render(job) {
-    const sheet = await documentPDF.getPage(job.number);
-    if (pending !== job) return;
+  draw = async (number, job) => {
+    const sheet = await documentPDF.getPage(number);
+    if (job.cancelled) return;
     const { width, height } = sheet.getViewport({ scale: 1 });
     const displayWidth = fittedWidth(width, height);
     const ratio = Math.min(3, window.devicePixelRatio || 1);
@@ -130,34 +207,7 @@ async function pdf(bytes) {
     canvas.height = Math.ceil(viewport.height);
     job.task = sheet.render({ canvas, viewport });
     await job.task.promise;
-    return { canvas, displayWidth };
-  }
-  function prepare(number) {
-    const key = [number, stage.clientWidth, stage.clientHeight, zoom, devicePixelRatio].join("/");
-    if (pending?.key !== key) {
-      pending?.task?.cancel();
-      pending = { number, key };
-      pending.result = render(pending);
-    }
-    return pending;
-  }
-  preload = number => {
-    const job = prepare(number);
-    job.result.catch(() => {
-      // A speculative failure should be retried when the player turns.
-      if (pending === job) pending = null;
-    });
-  };
-  draw = async (number, request) => {
-    const job = prepare(number);
-    try {
-      const result = await job.result;
-      if (request !== generation || !result) return;
-      paper.style.width = result.displayWidth + "px";
-      return result.canvas;
-    } finally {
-      if (pending === job) pending = null;
-    }
+    return {node:canvas, width:displayWidth};
   };
 }
 
@@ -283,8 +333,7 @@ async function music(bytes) {
   draw = number => {
     const svg = sheet(number);
     const {width,height} = svg.viewBox.baseVal;
-    paper.style.width = fittedWidth(width,height) + "px";
-    return svg;
+    return {node:svg, width:fittedWidth(width,height)};
   };
   find("#print").disabled = false;
   find("#print").onclick = () => {
@@ -299,11 +348,14 @@ async function music(bytes) {
     } finally {
       pages.remove();
       relayout(dimensions);
-      show(page, false);
+      rebuild(page);
     }
   };
   try {
-    pause = player(toolkit, number => { if (page !== number) show(number); });
+    pause = player(toolkit, number => {
+      browsing = false;
+      if (page !== number) show(number);
+    }, () => !browsing);
   } catch (error) {
     console.error(error);
     message("Playback is unavailable for this score.");
@@ -311,9 +363,12 @@ async function music(bytes) {
 }
 
 function turn(offset) {
-  pause?.();
+  if (!sheets[page + offset - 1]) return;
+  browsing = true;
   show(page + offset);
 }
+stage.addEventListener("wheel", () => { browsing = true; }, {passive:true});
+stage.addEventListener("touchmove", () => { browsing = true; }, {passive:true});
 let touch;
 stage.addEventListener("touchstart", event => {
   touch = event.touches.length === 1 && stage.scrollWidth <= stage.clientWidth ? event.touches[0] : null;
@@ -330,7 +385,7 @@ find("#next").onclick = () => turn(1);
 function magnify(value) {
   zoom = Math.min(500, Math.max(50, value));
   find("#fit").textContent = zoom === 100 ? "Fit" : zoom + "%";
-  show(page, false);
+  if (sheets.length) rebuild(page, Math.max(0, stage.scrollTop - topOf(page)) / paper.offsetHeight);
 }
 find("#larger").onclick = () => magnify(zoom + 10);
 find("#smaller").onclick = () => magnify(zoom - 10);
@@ -351,8 +406,9 @@ let resize;
 new ResizeObserver(() => {
   clearTimeout(resize);
   resize = setTimeout(() => {
+    if (!sheets.length) return;
     reflow?.();
-    show(page,false);
+    rebuild(page);
   }, 120);
 }).observe(stage);
 
@@ -370,7 +426,7 @@ try {
   if (format === "PDF") await pdf(bytes);
   else if (format === "MusicXML") await music(bytes);
   if (!count) throw new Error("No pages");
-  await show(savedPage(), false);
+  await rebuild(savedPage());
 } catch (error) {
   console.error(error);
   message(document.body.dataset.catalog
@@ -385,7 +441,7 @@ if (versions) {
     panel.hidden = !panel.hidden;
     versions.setAttribute("aria-expanded", !panel.hidden);
   };
-  paper.addEventListener("click", event => {
+  stage.addEventListener("click", event => {
     const note = event.target.closest(".note");
     const pitch = find("#pitch");
     if (panel.hidden || !note || !pitch || !/^pitch-\d+$/.test(note.id)) return;

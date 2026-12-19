@@ -16,10 +16,11 @@ output { font-variant-numeric:tabular-nums; text-align:center; min-width:4rem }
 #volume { width:clamp(5rem,12vw,9rem); accent-color:#12554b }
 #play { background:#12554b; color:white; min-width:5rem }
 #status { text-align:center; margin:1rem }
-#stage { flex:1; min-height:0; overflow:auto; padding:12px; outline-offset:-3px; overscroll-behavior:contain }
-#paper { margin:auto; background:white; box-shadow:0 2px 12px #2824191a; color:black }
-#paper:empty { display:none }
-canvas,#paper > svg,#print-pages > svg { display:block; width:100%; height:auto }
+#stage { position:relative; overflow-anchor:none; flex:1; min-height:0; overflow:auto; padding:12px; outline-offset:-3px; overscroll-behavior:contain }
+.sheet { margin:auto; background:white; box-shadow:0 2px 12px #2824191a; color:black }
+.sheet + .sheet { margin-top:12px }
+.sheet:empty { background:none; box-shadow:none }
+canvas,.sheet > svg,#print-pages > svg { display:block; width:100%; height:auto }
 .note { cursor:pointer; pointer-events:bounding-box }
 .note.playing,.note.playing * { color:#008274; fill:#008274 }
 body:fullscreen header { display:none }

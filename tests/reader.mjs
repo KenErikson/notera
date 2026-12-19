@@ -244,9 +244,37 @@ try {
   await page.click("#upload button");
   await page.locator(".recent a", {hasText:"Resume study"}).click();
   await page.waitForSelector("#paper .note");
-  const saved = page.waitForResponse(response => response.url().endsWith("/position"));
-  await page.keyboard.press("PageDown");
-  assert.equal((await saved).status(), 204);
+  await page.click("#play");
+  await page.waitForFunction(() => Number(document.querySelector("#seek").value) > .1);
+  const started = Number(await page.inputValue("#seek"));
+  for (const [action, number] of [
+    [() => page.keyboard.press("PageDown"), 2],
+    [() => page.click("#prev"), 1],
+    [async () => {
+      await page.hover("#stage");
+      const distance = await page.locator("#stage").evaluate(el =>
+        el.querySelector("#paper + .sheet").offsetTop - el.querySelector("#paper").offsetTop);
+      await page.mouse.wheel(0, distance);
+    }, 2],
+    [() => page.locator("#stage").evaluate(el => {
+      const touch = clientX => new Touch({identifier:1, target:el, clientX, clientY:240});
+      el.dispatchEvent(new TouchEvent("touchstart", {touches:[touch(300)]}));
+      el.dispatchEvent(new TouchEvent("touchend", {changedTouches:[touch(100)]}));
+    }), 3],
+    [() => page.locator("#stage").evaluate(el => {
+      el.scrollTop = el.querySelector("#paper").previousElementSibling.offsetTop;
+    }), 2]
+  ]) {
+    const saved = page.waitForResponse(response => response.url().endsWith("/position"));
+    await action();
+    assert.equal((await saved).status(), 204);
+    await page.waitForTimeout(150);
+    assert.equal(await page.innerText("#play"), "Pause");
+    assert.equal(parseInt(await page.innerText("#pages")), number);
+  }
+  assert(Number(await page.inputValue("#seek")) > started);
+  assert(await page.locator("#stage .sheet > svg").count() <= 3);
+  await page.click("#play");
   const anchor = await page.locator("#paper .note").first().getAttribute("id");
 
   const tablet = await browser.newPage({
