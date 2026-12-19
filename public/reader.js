@@ -180,6 +180,19 @@ function simplifyNotation(xml) {
     xml.querySelectorAll("score-part > part-abbreviation").forEach(node => node.remove());
   }
   for (const part of xml.querySelectorAll("score-partwise > part")) {
+    // Scans often restate the key at printed line breaks. Verovio adds
+    // the current signature itself at each reflowed system start.
+    let previousKey;
+    for (const key of part.querySelectorAll("attributes > key")) {
+      const fifths = key.querySelector("fifths");
+      if (key.attributes.length || key.children.length !== 1 || !fifths || fifths.attributes.length) {
+        previousKey = undefined;
+        continue;
+      }
+      const signature = fifths.textContent.trim();
+      if (signature === previousKey) key.remove();
+      previousKey = signature;
+    }
     const current = new Map();
     for (const clef of part.querySelectorAll("attributes > clef")) {
       const staff = clef.getAttribute("number") || "1";

@@ -196,6 +196,27 @@ try {
   assert.equal(await page.locator("#paper .measure").first().locator(".clef use").count(), 1);
   await page.waitForSelector("#paper .note");
   await page.unroute("**/scores/1/files/1/revisions/3");
+  // Repeated printed signatures disappear mid-line, but a change remains.
+  await page.setViewportSize({width:1280, height:800});
+  await page.route("**/scores/1/files/1/revisions/3", route => route.fulfill({
+    contentType:"application/xml",
+    body:`<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
+      <part id="P1">${[-1,-1,-1,1].map((fifths,index) => `
+        <measure number="${index+1}"><attributes>
+          ${index ? "" : "<divisions>1</divisions>"}
+          <key><fifths>${fifths}</fifths></key>
+          ${index ? "" : "<time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef>"}
+        </attributes><note><pitch><step>C</step><octave>5</octave></pitch>
+          <duration>4</duration><type>whole</type></note></measure>`).join("")}
+      </part></score-partwise>`
+  }));
+  await page.reload();
+  await page.waitForSelector("#paper .note");
+  const measures = page.locator("#paper .measure");
+  assert.deepEqual(await measures.evaluateAll(nodes => nodes.map(m => !!m.querySelector(".keySig use"))),
+    [true, false, false, true]);
+  await page.unroute("**/scores/1/files/1/revisions/3");
   await testBatchUpload(page);
   await page.goto("/");
   await page.click("#upload-toggle");
