@@ -14,7 +14,6 @@ struct Revision {
 }
 
 pub fn routes(route: &mut Router) {
-    route.get("/scores/{piece}/read", legacy_reader);
     route.get("/scores/{piece}/file/{id}", reader);
     route.post("/scores/{piece}/file/{id}/position", save_position);
     route.post("/scores/{piece}/file/{id}/revisions", revise);
@@ -87,17 +86,6 @@ async fn save_position(
     })
     .await?;
     Ok(laravel::http::StatusCode::NO_CONTENT.into_response())
-}
-
-async fn legacy_reader(
-    user: Authenticated<User>,
-    Params(id): Params<u64>,
-) -> laravel::Result<Redirect> {
-    let file = owned_score(user.id, id).await?;
-    Ok(Redirect::to(format!(
-        "/scores/{}/file/{}",
-        file.piece_id, file.id
-    )))
 }
 
 async fn reader(

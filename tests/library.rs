@@ -110,10 +110,6 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         .assert_see("scan.pdf")
         .assert_see("/scores/1/file/2/preview")
         .assert_see("could not read MusicXML");
-    app.get("/scores/2/read")
-        .acting_as(&owner)
-        .await
-        .assert_redirect_to("/scores/1/file/2");
     app.get("/scores/1/file/2")
         .acting_as(&owner)
         .await
