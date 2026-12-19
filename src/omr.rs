@@ -120,10 +120,15 @@ fn attempt(
     }
 }
 
-fn combine(pdf: &[u8], audiveris: &str, homr: &str) -> Option<String> {
+fn finish_scan(pdf: &[u8], primary: &str, other: Option<&str>) -> Option<String> {
     let dir = tempfile::tempdir().ok()?;
     fs::write(dir.path().join("input.pdf"), pdf).ok()?;
-    process_xml(dir.path(), audiveris, Some(homr), "--combine").map(|(xml, _)| xml)
+    let mode = if other.is_some() {
+        "--combine"
+    } else {
+        "--layout"
+    };
+    process_xml(dir.path(), primary, other, mode).map(|(xml, _)| xml)
 }
 
 fn recognize(pdf: &[u8], engines: [&Path; 2]) -> Option<(&'static str, String)> {
@@ -131,13 +136,14 @@ fn recognize(pdf: &[u8], engines: [&Path; 2]) -> Option<(&'static str, String)> 
     let first = attempt(engines[0], true, pdf, None);
     let homr = attempt(engines[1], false, pdf, None);
     let Some((mut audiveris, retry)) = first else {
-        return homr.map(|(xml, _)| ("homr", xml));
+        let (xml, _) = homr?;
+        return Some(("homr", finish_scan(pdf, &xml, None).unwrap_or(xml)));
     };
     if retry && let Some((better, _)) = attempt(engines[0], true, pdf, Some(&audiveris)) {
         audiveris = better;
     }
     if let Some((other, _)) = homr {
-        if let Some(xml) = combine(pdf, &audiveris, &other) {
+        if let Some(xml) = finish_scan(pdf, &audiveris, Some(&other)) {
             return Some(("Audiveris + homr", xml));
         }
         eprintln!("Could not compare OMR exports, keeping Audiveris");

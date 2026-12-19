@@ -206,9 +206,27 @@ function simplifyNotation(xml) {
   }
 }
 
+// Retain printed lines but paginate them for the current stand. Some files
+// encode only page breaks, which would squeeze a whole page onto one staff.
+function hasPrintedLines(xml) {
+  const part = xml.querySelector("score-partwise > part");
+  if (!part) return false;
+  let bars = 0, breaks = 0;
+  for (const measure of part.children) {
+    if (measure.localName !== "measure") continue;
+    if (bars && measure.querySelector('print[new-system="yes"], print[new-page="yes"]')) {
+      breaks++;
+      bars = 0;
+    }
+    if (++bars > 12) return false;
+  }
+  return breaks > 0;
+}
+
 async function music(bytes) {
   const {toolkit, xml, purify} = await parseScore(bytes);
   simplifyNotation(xml);
+  const printedLines = hasPrintedLines(xml);
   // Narrow staves give a phone more systems per page without shrinking the notes.
   const layout = () => {
     const ensemble = xml.querySelectorAll("score-part").length > 1 || Number(xml.querySelector("staves")?.textContent) > 1;
@@ -217,12 +235,14 @@ async function music(bytes) {
     const height = stage.clientHeight - padding;
     // Use fewer measures per line at the stand so the staff reads from farther away.
     const density = document.body.classList.contains("stand") ? 1.65 : 2.1;
-    const pageWidth = Math.round(Math.max(ensemble ? 1260 : 840, Math.min(2100, width * density)));
+    const keepLines = printedLines && stage.clientWidth >= 640;
+    const minWidth = keepLines ? 1680 : ensemble ? 1260 : 840;
+    const pageWidth = Math.round(Math.max(minWidth, Math.min(2100, width * density)));
     const ratio = Math.min(1.6, Math.max(.62, height / width));
-    return {pageWidth, pageHeight:Math.max(900, Math.round(pageWidth * ratio))};
+    return {pageWidth, pageHeight:Math.max(900, Math.round(pageWidth * ratio)), breaks:keepLines ? "line" : "auto"};
   };
   let dimensions = layout();
-  toolkit.setOptions({svgViewBox:true, ...dimensions, adjustPageHeight:true, breaks:"auto"});
+  toolkit.setOptions({svgViewBox:true, ...dimensions, adjustPageHeight:true});
   if (!toolkit.loadData(new XMLSerializer().serializeToString(xml))) throw new Error("Unsupported score");
   count = toolkit.getPageCount();
   function relayout(size) {
@@ -233,7 +253,7 @@ async function music(bytes) {
   pageForNote = id => toolkit.getPageWithElement(id);
   reflow = () => {
     const next = layout();
-    if (next.pageWidth === dimensions.pageWidth && next.pageHeight === dimensions.pageHeight) return;
+    if (next.pageWidth === dimensions.pageWidth && next.pageHeight === dimensions.pageHeight && next.breaks === dimensions.breaks) return;
     // Retain the same note through successive layouts, even if it moves mid-page.
     readingAnchor = paper.querySelector(".note.playing")?.id || readingAnchor;
     dimensions = next;
@@ -272,7 +292,7 @@ async function music(bytes) {
     const pages = document.createElement("div");
     pages.id = "print-pages";
     try {
-      relayout({pageWidth:2100, pageHeight:2970});
+      relayout({pageWidth:2100, pageHeight:2970, breaks:printedLines ? "line" : "auto"});
       for (let i=1; i<=count; i++) pages.append(sheet(i));
       document.body.append(pages);
       window.print();

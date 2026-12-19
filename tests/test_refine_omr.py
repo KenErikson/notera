@@ -213,3 +213,40 @@ class CombinedRecognitionTest(unittest.TestCase):
             original = ET.tostring(first)
             omr.combine(first, other)
             self.assertEqual(ET.tostring(first), original)
+
+
+class PrintedLayoutTest(unittest.TestCase):
+    def test_staff_height_and_double_barlines(self):
+        # A leading repeat, an unrelated stem, a double bar, and a final bar.
+        strokes = [(20, -1, 22, 21, 2), (23, -1, 25, 21, 2),
+                   (40, 4, 41, 22, 2), (60, -1, 62, 21, 2),
+                   (63, -2, 67, 22, 2), (99, -1, 101, 21, 2)]
+        self.assertEqual(omr.bar_widths(strokes, 0, 100, 0, 5), [65, 35])
+        self.assertEqual(omr.bar_widths(strokes[:-1], 0, 100, 0, 5), [])
+
+    def test_rehearsal_vector_lines_without_recognized_symbols(self):
+        if not omr.pdfium:
+            self.skipTest("PDFium unavailable")
+        part = ET.fromstring("<part>" + "<measure/>"*8 + "</part>")
+        with omr.pdfium.PdfDocument("fixtures/rehearsal.pdf") as doc:
+            _, measured = omr.read_print(doc, part)
+        self.assertTrue(measured)
+        self.assertEqual([len(s) for s in omr.score_systems(part)], [4, 4])
+        self.assertGreater(float(part[0].get("width")), float(part[1].get("width")))
+
+    def test_incomplete_measure_map_keeps_existing_layout(self):
+        part = ET.fromstring('<part><measure width="35"/><measure><print new-system="yes"/></measure></part>')
+        original = ET.tostring(part)
+        self.assertFalse(omr.apply_layout(part, [[[25, 25], [30]]]))
+        self.assertEqual(ET.tostring(part), original)
+        self.assertTrue(omr.apply_layout(part, [[[30]], [[40]]]))
+        self.assertEqual(part[1].find("print").attrib, {"new-page": "yes"})
+
+    def test_measure_evidence_does_not_shift_after_a_missing_note(self):
+        score = CombinedRecognitionTest().score("CDF", "CDEF")
+        donor = CombinedRecognitionTest().score("CDEF", "CDGF")
+        marks = [("œ", 10+i*20, (i-3)/2, 1) for i in range(4)]
+        row = (0, 200, 5, marks + [("œ", 120, -.5, 1)], [])
+        omr.combine(score, donor, [row], measured=True)
+        self.assertEqual(["".join(n.text for n in bar.iter("step"))
+                          for bar in score.iter("measure")], ["CDEF", "CDEF"])

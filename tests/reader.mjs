@@ -1,5 +1,6 @@
 // Run through smoke.sh against the disposable restored library.
 import { testBatchUpload } from "./batch-upload.mjs";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
@@ -216,6 +217,23 @@ try {
   const measures = page.locator("#paper .measure");
   assert.deepEqual(await measures.evaluateAll(nodes => nodes.map(m => !!m.querySelector(".keySig use"))),
     [true, false, false, true]);
+  await page.unroute("**/scores/1/files/1/revisions/3");
+  // Preserve the supplied line break at both tablet sizes.
+  const rehearsal = await readFile(new URL("../fixtures/rehearsal.musicxml", import.meta.url), "utf8");
+  await page.route("**/scores/1/files/1/revisions/3", route => route.fulfill({
+    contentType:"application/xml",
+    body:rehearsal.replace('<measure number="3">', '$&<print new-system="yes"/>')
+  }));
+  await page.setViewportSize({width:768,height:1024});
+  await page.reload();
+  await page.waitForSelector("#paper .note");
+  const lines = () => page.locator("#paper .system").evaluateAll(systems =>
+    systems.map(system => system.querySelectorAll(".measure").length));
+  assert.deepEqual(await lines(), [2,2]);
+  const portrait = await page.locator("#paper > svg").elementHandle();
+  await page.setViewportSize({width:1024,height:768});
+  await page.waitForFunction(svg => !svg.isConnected, portrait);
+  assert.deepEqual(await lines(), [2,2]);
   await page.unroute("**/scores/1/files/1/revisions/3");
   await testBatchUpload(page);
   await page.goto("/");

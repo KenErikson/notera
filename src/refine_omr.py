@@ -11,7 +11,61 @@ except ImportError:
     pdfium = None
 
 
-def staff_rows(page):
+def bar_widths(paths, left, right, bottom, space):
+    """Measure full-height strokes, ignoring stems and grouping double bars."""
+    positions = []
+    for x, y, r, top, segments in paths:
+        width = r-x
+        center = (x+r)/2
+        if (segments == 2 and 0 < width < 1.3*space and left < center <= right
+                and abs((y+top)/2 - bottom - 2*space) < .1*space
+                and abs(top-y-width - 4*space) < .16*space):
+            positions.append(center)
+    ends = []
+    for x in sorted(positions):
+        if ends and x - ends[-1] < 1.25*space:
+            ends[-1] = x
+        else:
+            ends.append(x)
+    # A leading repeat can sit just after the clef and key signature.
+    if ends and ends[0] - left < 7*space:
+        ends.pop(0)
+    if not ends or right-ends[-1] > 2*space:
+        return []
+    ends[-1] = right
+    widths = [b-a for a, b in zip([left]+ends, ends)]
+    return widths if min(widths) > 3*space else []
+
+
+def apply_layout(part, pages):
+    """Only trust a complete map with one printed bar per visible measure."""
+    if not pages or not all(pages) or any(not line for page in pages for line in page):
+        return False
+    visible = [m for m in part.findall("measure")
+               if m.get("width") or m.find("note[@print-object='no']/rest") is None
+               or m.find(".//multiple-rest") is not None]
+    if len(visible) != sum(len(line) for page in pages for line in page):
+        return False
+    measures = iter(visible)
+    for page_index, page in enumerate(pages):
+        for line_index, widths in enumerate(page):
+            for i, width in enumerate(widths):
+                m = next(measures)
+                # MusicXML measures widths in tenths of a staff space.
+                m.set("width", f"{width:.3f}")
+                mark = m.find("print")
+                if mark is not None:
+                    mark.attrib.pop("new-system", None)
+                    mark.attrib.pop("new-page", None)
+                if i == 0 and (page_index or line_index):
+                    if mark is None:
+                        mark = ET.Element("print")
+                        m.insert(0, mark)
+                    mark.set("new-system" if line_index else "new-page", "yes")
+    return True
+
+
+def staff_rows(page, layout=None):
     # Some engraving programs use legacy music fonts with these character codes.
     text = page.get_textpage()
     glyphs = []
@@ -21,25 +75,37 @@ def staff_rows(page):
             glyphs.append((char, *text.get_charbox(i)))
     paths = [(*obj.get_bounds(), pdfium.raw.FPDFPath_CountSegments(obj.raw))
              for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_PATH])]
-    lines = sorted((y, x, r) for x, y, r, top, n in paths
+    lines = sorted(((y+top)/2, x, r) for x, y, r, top, n in paths
                    if n == 2 and r-x > page.get_width() / 2 and top-y < 2)
     if len(lines) % 5 or len(lines) > 250:
         return []
     rows = []
+    widths = []
     while lines:
         staff, lines = lines[-5:], lines[:-5]
         bottom, left, right = staff[0]
         space = (staff[-1][0] - bottom) / 4
         if space < 2 or any(abs(y-bottom-i*space) > .1*space for i, (y, _, _) in enumerate(staff)):
             return []
+        widths.append([w*10/space for w in bar_widths(paths, left, right, bottom, space)])
         marks = [(c, x, (y-bottom)/space, (t-y)/space) for c, x, y, _, t in glyphs
                  if left <= x < right and -3 < (y-bottom)/space < 8]
         if not any(c == "&" and x < left+5*space for c, x, _, _ in marks):
-            return []
+            continue
         beams = [(x, r) for x, y, r, t, n in paths if n == 5 and r-x > 2*space
                  and .35*space < t-y < 2*space and bottom-2*space < y < bottom+5*space]
         rows.append((left, right, space, marks, beams))
-    return rows
+    if layout is not None:
+        layout.extend(widths)
+    return rows if len(rows) == len(widths) else []
+
+
+def read_print(doc, part):
+    layouts = [[] for _ in range(len(doc))]
+    pages = [staff_rows(page, layouts[i]) for i, page in enumerate(doc)]
+    measured = apply_layout(part, layouts)
+    rows = [row for page in pages for row in page] if all(pages) else []
+    return rows, measured
 
 
 def staff_position(pitch):
@@ -192,15 +258,20 @@ def opening_repeat(row, measure):
         measure.insert(next((i for i, e in enumerate(measure) if e.tag != "print"), 0), bar)
 
 
-def refine_row(row, measures, part, meter, divisions):
+def bar_regions(row, measures):
     left, right, space, marks, beams = row
-    opening_repeat(row, measures[0])
     scale = (right-left)/sum(float(m.get("width")) for m in measures)
-    recovered = None
     for m in measures:
         end = left + scale*float(m.get("width"))
         local = [mark for mark in marks if left <= mark[1] < end]
+        yield m, (left, end, space, local, beams)
         left = end
+
+
+def refine_row(row, measures, part, meter, divisions):
+    opening_repeat(row, measures[0])
+    recovered = None
+    for m, (_, _, space, local, beams) in bar_regions(row, measures):
         divisions = int(m.findtext("attributes/divisions", divisions))
         time = m.find("attributes/time")
         if time is not None:
@@ -439,11 +510,8 @@ def refine(doc, root):
             first.insert(offset, sound)
             offset += 1
         first.insert(offset, direction)
+    rows, _ = read_print(doc, part)
     systems = score_systems(part)
-    pages = [staff_rows(page) for page in doc]
-    if not all(pages):
-        return
-    rows = [row for page in pages for row in page]
     if len(rows) != len(systems) or not all(systems):
         return rows
     if any(c.findtext("sign") != "G" or c.findtext("line") != "2" for c in part.iter("clef")):
@@ -479,7 +547,7 @@ def pitch_id(note):
     return tuple(note.findtext("pitch/"+k, "0") for k in ("step", "alter", "octave"))
 
 
-def printed_bars(part, rows, alternatives):
+def printed_bars(part, rows, alternatives, measured):
     """Match glyphs to Audiveris systems, even when homr wraps lines differently."""
     if not rows or any(c.findtext("sign") != "G" or c.findtext("line") != "2"
                        for c in part.iter("clef")):
@@ -489,6 +557,10 @@ def printed_bars(part, rows, alternatives):
         return {}
     result = {}
     for row, measures in zip(rows, systems):
+        if measured:
+            for m, region in bar_regions(row, measures):
+                result[m] = printed_events(region)
+            continue
         events = printed_events(row)
         if not events or len(events) > 256:
             continue
@@ -587,7 +659,7 @@ def reconcile_bar(m, other, divisions, other_divisions, meter, printed):
         return
     if total * unit == expected or (old == ["rest"]):
         return
-    if printed and scanned_events([other]) != printed:
+    if printed is not None and scanned_events([other]) != printed:
         return
     # Change only the rhythmic fields. Preserve lyrics, ties, slurs and layout.
     changes = []
@@ -605,7 +677,7 @@ def reconcile_bar(m, other, divisions, other_divisions, meter, printed):
         note.find("type").text = kind
 
 
-def combine(first, other, rows=None):
+def combine(first, other, rows=None, measured=False):
     """Keep ambiguous or complex passages intact instead of splicing voices."""
     if any(len(root.findall("part")) != 1 or any(n.text != "1" for n in root.iter("staves"))
            for root in (first, other)):
@@ -615,7 +687,7 @@ def combine(first, other, rows=None):
     if len(left) != len(right):
         return
     alternatives = {a[0]: b[0] for a, b in zip(left, right)}
-    printed = printed_bars(part, rows, alternatives)
+    printed = printed_bars(part, rows, alternatives, measured)
     for (m, div, meter), (candidate, other_div, other_meter) in zip(left, right):
         if meter == other_meter and m.get("number") == candidate.get("number"):
             reconcile_bar(m, candidate, div, other_div, meter, printed.get(m))
@@ -625,15 +697,15 @@ if __name__ == "__main__":
     tree = ET.parse(sys.argv[2])
     output = Path(sys.argv[3])
     baseline = output.with_name("baseline")
-    if "--combine" in sys.argv[4:]:
-        rows = None
-        if pdfium:
+    if "--combine" in sys.argv[4:] or "--layout" in sys.argv[4:]:
+        root = tree.getroot()
+        original = ET.tostring(root)
+        rows, measured = [], False
+        if pdfium and len(root.findall("part")) == 1 and all(n.text == "1" for n in root.iter("staves")):
             with pdfium.PdfDocument(sys.argv[1]) as doc:
-                pages = [staff_rows(page) for page in doc]
-                if all(pages):
-                    rows = [row for page in pages for row in page]
-        original = ET.tostring(tree.getroot())
-        combine(tree.getroot(), ET.parse(baseline).getroot(), rows)
+                rows, measured = read_print(doc, root.find("part"))
+        if "--combine" in sys.argv[4:]:
+            combine(root, ET.parse(baseline).getroot(), rows, measured)
         if original == ET.tostring(tree.getroot()):
             output.write_bytes(Path(sys.argv[2]).read_bytes())
             sys.exit(0)
