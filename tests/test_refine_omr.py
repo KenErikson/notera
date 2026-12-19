@@ -147,3 +147,69 @@ class RecognitionTest(unittest.TestCase):
         omr.complete_tie(note, following)
         self.assertIsNotNone(note.find("tie[@type='start']"))
         self.assertIsNotNone(note.find("notations/tied[@type='start']"))
+
+
+class CombinedRecognitionTest(unittest.TestCase):
+    def score(self, *bars, divisions=1):
+        root = ET.fromstring("<score-partwise><part/></score-partwise>")
+        for i, events in enumerate(bars, 1):
+            bar = ET.SubElement(root.find("part"), "measure", number=str(i), width="100")
+            if i == 1:
+                bar.append(ET.fromstring(f"""<attributes><divisions>{divisions}</divisions>
+                    <time><beats>4</beats><beat-type>4</beat-type></time></attributes>"""))
+            for step in events:
+                note = ET.SubElement(bar, "note")
+                if step == "-":
+                    ET.SubElement(note, "rest")
+                else:
+                    note.append(ET.fromstring(f"<pitch><step>{step}</step><octave>4</octave></pitch>"))
+                ET.SubElement(note, "duration").text = str(divisions)
+                ET.SubElement(note, "type").text = "quarter"
+        return root
+
+    def test_complementary_timing_errors_and_different_divisions(self):
+        first = self.score("CDE", "FGAB", divisions=2)
+        other = self.score("CDE", "FGAB", divisions=6)
+        donor = other.find("part/measure/note")
+        donor.find("duration").text = "12"
+        donor.find("type").text = "half"
+        other.findall("part/measure")[1].find("note/duration").text = "3"
+        ET.SubElement(first.find(".//note"), "lyric")
+        self.assertEqual((omr.defects(first), omr.defects(other)), (1, 1))
+        omr.combine(first, other)
+        self.assertEqual(omr.defects(first), 0)
+        self.assertEqual(first.findtext(".//duration"), "4")
+        self.assertEqual(first.findtext(".//type"), "half")
+        self.assertIsNotNone(first.find(".//lyric"))
+
+    def test_missing_rest_between_matching_notes(self):
+        first = self.score("CDF")
+        omr.combine(first, self.score("CD-F", divisions=4))
+        self.assertEqual(omr.defects(first), 0)
+        self.assertIsNotNone(first.findall(".//note")[2].find("rest"))
+
+    def test_pitch_and_missing_note_require_pdf_evidence(self):
+        row = (0, 100, 5, [("œ", 15*i, (i-3)/2, 1) for i in range(4)], [])
+        other = self.score("CDEF")
+        for events in ("CDF", "CDGF"):
+            first = self.score(events)
+            original = ET.tostring(first)
+            omr.combine(first, other)
+            self.assertEqual(ET.tostring(first), original)
+            omr.combine(first, other, [row])
+            self.assertEqual("".join(n.text for n in first.iter("step")), "CDEF")
+            self.assertEqual(omr.defects(first), 0)
+
+    def test_ambiguous_music_is_unchanged(self):
+        for tag in ("chord", "grace", "time-modification"):
+            first = self.score("CDF")
+            ET.SubElement(first.find(".//note"), tag)
+            original = ET.tostring(first)
+            omr.combine(first, self.score("CD-F"))
+            self.assertEqual(ET.tostring(first), original)
+        for other in (self.score("CD-F", "GABC"), self.score("CG-F"), self.score("CD-F")):
+            first = self.score("CDF")
+            first.find("part/measure").set("implicit", "yes")
+            original = ET.tostring(first)
+            omr.combine(first, other)
+            self.assertEqual(ET.tostring(first), original)

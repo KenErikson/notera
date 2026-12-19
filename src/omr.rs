@@ -36,11 +36,19 @@ fn output(dir: &Path) -> Option<String> {
 
 // homr already ships PDFium in its virtual environment. Keep the original
 // export if the optional vector-PDF pass cannot run or produces invalid XML.
-fn refine(dir: &Path, xml: &str, baseline: Option<&str>) -> Option<(String, bool)> {
+fn process_xml(
+    dir: &Path,
+    xml: &str,
+    baseline: Option<&str>,
+    mode: &str,
+) -> Option<(String, bool)> {
     let path = std::env::var_os("PATH")?;
     let homr =
-        std::env::split_paths(&path).find_map(|folder| folder.join("homr").canonicalize().ok())?;
-    let python = homr.with_file_name("python");
+        std::env::split_paths(&path).find_map(|folder| folder.join("homr").canonicalize().ok());
+    let python = homr
+        .map(|bin| bin.with_file_name("python"))
+        .filter(|bin| bin.is_file())
+        .unwrap_or_else(|| "python3".into());
     let refined = dir.join("refined");
     fs::create_dir(&refined).ok()?;
     fs::write(dir.join("raw.musicxml"), xml).ok()?;
@@ -52,12 +60,7 @@ fn refine(dir: &Path, xml: &str, baseline: Option<&str>) -> Option<(String, bool
         .args(["-k", "2s", "15s"])
         .arg(python)
         .args(["-I", "-c", include_str!("refine_omr.py")])
-        .args([
-            "input.pdf",
-            "raw.musicxml",
-            "refined/score.musicxml",
-            "--check",
-        ])
+        .args(["input.pdf", "raw.musicxml", "refined/score.musicxml", mode])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -107,7 +110,7 @@ fn attempt(
     }
     let xml = output(dir.path())?;
     if audiveris {
-        if let Some(result) = refine(dir.path(), &xml, baseline) {
+        if let Some(result) = process_xml(dir.path(), &xml, baseline, "--check") {
             return Some(result);
         }
         // Never substitute an unchecked retry for a usable first scan.
@@ -117,14 +120,29 @@ fn attempt(
     }
 }
 
+fn combine(pdf: &[u8], audiveris: &str, homr: &str) -> Option<String> {
+    let dir = tempfile::tempdir().ok()?;
+    fs::write(dir.path().join("input.pdf"), pdf).ok()?;
+    process_xml(dir.path(), audiveris, Some(homr), "--combine").map(|(xml, _)| xml)
+}
+
 fn recognize(pdf: &[u8], engines: [&Path; 2]) -> Option<(&'static str, String)> {
-    if let Some((first, retry)) = attempt(engines[0], true, pdf, None) {
-        if retry && let Some((better, _)) = attempt(engines[0], true, pdf, Some(&first)) {
-            return Some(("Audiveris", better));
-        }
-        return Some(("Audiveris", first));
+    // Keep the engines sequential within the same memory-limited job.
+    let first = attempt(engines[0], true, pdf, None);
+    let homr = attempt(engines[1], false, pdf, None);
+    let Some((mut audiveris, retry)) = first else {
+        return homr.map(|(xml, _)| ("homr", xml));
+    };
+    if retry && let Some((better, _)) = attempt(engines[0], true, pdf, Some(&audiveris)) {
+        audiveris = better;
     }
-    attempt(engines[1], false, pdf, None).map(|(xml, _)| ("homr", xml))
+    if let Some((other, _)) = homr {
+        if let Some(xml) = combine(pdf, &audiveris, &other) {
+            return Some(("Audiveris + homr", xml));
+        }
+        eprintln!("Could not compare OMR exports, keeping Audiveris");
+    }
+    Some(("Audiveris", audiveris))
 }
 
 static RUNNING: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
@@ -202,4 +220,22 @@ async fn attach(
         disk.delete(&path).await?;
     }
     saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires installed Audiveris and homr with local models"]
+    fn real_engines_process_rehearsal() {
+        let (engine, xml) = recognize(
+            include_bytes!("../fixtures/rehearsal.pdf"),
+            [Path::new("audiveris"), Path::new("homr")],
+        )
+        .expect("usable score");
+        assert_eq!(engine, "Audiveris + homr");
+        assert_eq!(xml.matches("<measure ").count(), 8);
+        assert_eq!(xml.matches("<pitch>").count(), 26);
+    }
 }

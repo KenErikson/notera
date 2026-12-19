@@ -5,7 +5,10 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-import pypdfium2 as pdfium
+try:
+    import pypdfium2 as pdfium
+except ImportError:
+    pdfium = None
 
 
 def staff_rows(page):
@@ -457,12 +460,186 @@ def refine(doc, root):
     return rows
 
 
+def bars(part):
+    """Carry inherited MusicXML timing and key through bar boundaries."""
+    divisions = beats = unit = 0
+    key = "0"
+    for m in part.findall("measure"):
+        for attrs in m.findall("attributes"):
+            divisions = int(attrs.findtext("divisions", divisions))
+            key = attrs.findtext("key/fifths", key)
+            beats = int(attrs.findtext("time/beats", beats))
+            unit = int(attrs.findtext("time/beat-type", unit))
+        yield m, divisions, (beats, unit, key)
+
+
+def pitch_id(note):
+    if note.find("rest") is not None:
+        return "rest"
+    return tuple(note.findtext("pitch/"+k, "0") for k in ("step", "alter", "octave"))
+
+
+def printed_bars(part, rows, alternatives):
+    """Match glyphs to Audiveris systems, even when homr wraps lines differently."""
+    if not rows or any(c.findtext("sign") != "G" or c.findtext("line") != "2"
+                       for c in part.iter("clef")):
+        return {}
+    systems = score_systems(part)
+    if len(systems) != len(rows):
+        return {}
+    result = {}
+    for row, measures in zip(rows, systems):
+        events = printed_events(row)
+        if not events or len(events) > 256:
+            continue
+        counts = [len(scanned_events([m])) for m in measures]
+        if sum(counts) != len(events):
+            # A missing event shifts subsequent offsets. Only realign when
+            # homr accounts for the complete printed system in order.
+            candidate = [alternatives[m] for m in measures]
+            if scanned_events(candidate) != events:
+                continue
+            counts = [len(scanned_events([m])) for m in candidate]
+        start = 0
+        for m, count in zip(measures, counts):
+            result[m] = events[start:start+count]
+            start += count
+    return result
+
+
+def plain_duration(note, duration, divisions):
+    units = {"whole": 1, "half": 2, "quarter": 4, "eighth": 8, "16th": 16, "32nd": 32}
+    unit = units.get(note.findtext("type"))
+    dots = len(note.findall("dot"))
+    return (unit and dots <= 2 and
+            duration * unit * (1 << dots) == 4 * divisions * ((2 << dots) - 1))
+
+
+def insert_missing(m, notes, candidates, old, new, durations, divisions, key, confirmed):
+    # The insertion must be uniquely placed between two agreeing events.
+    gaps = [i for i in range(1, len(new)-1) if old == new[:i] + new[i+1:]]
+    if len(gaps) != 1:
+        return
+    i = gaps[0]
+    donor = candidates[i]
+    if new[i] != "rest" and (not confirmed or key != "0" or donor.find("pitch/alter") is not None):
+        return
+    if (not plain_duration(donor, durations[i], divisions)
+            or [int(n.findtext("duration")) for n in notes] != durations[:i]+durations[i+1:]
+            or any(n.find("tie") is not None or n.find("beam") is not None for n in notes[i-1:i+1])
+            or any(c.tag not in ("pitch", "rest", "duration", "voice", "type", "dot", "staff") for c in donor)):
+        return
+    note = copy.deepcopy(donor)
+    note.find("duration").text = str(durations[i])
+    if note.find("voice") is not None:
+        note.find("voice").text = notes[i].findtext("voice", "1")
+    m.insert(list(m).index(notes[i]), note)
+
+
+def reconcile_bar(m, other, divisions, other_divisions, meter, printed):
+    """Borrow only supported corrections, retaining the original notation."""
+    beats, unit, key = meter
+    if min(beats, unit, divisions, other_divisions) <= 0:
+        return
+    for bar in (m, other):
+        if (bar.get("implicit") == "yes" or bar.find(".//multiple-rest") is not None
+                or any(bar.find(tag) is not None for tag in ("backup", "forward", "note/chord"))
+                or len({n.findtext("voice", "1") for n in bar.findall("note")}) > 1
+                or any(bar.find("note/"+tag) is not None for tag in
+                       ("grace", "time-modification", "unpitched", "cue"))):
+            return
+    notes, candidates = m.findall("note"), other.findall("note")
+    if not notes or not candidates or max(len(notes), len(candidates)) > 128:
+        return
+    expected = 4 * beats * divisions
+    durations = [int(n.findtext("duration", 0)) * divisions for n in candidates]
+    if any(d <= 0 or d % other_divisions for d in durations):
+        return
+    durations = [d // other_divisions for d in durations]
+    if sum(durations) * unit != expected:
+        return
+    old = [pitch_id(n) for n in notes]
+    new = [pitch_id(n) for n in candidates]
+    total = sum(int(n.findtext("duration", 0)) for n in notes)
+    if len(candidates) == len(notes) + 1 and total * unit < expected:
+        confirmed = printed == scanned_events([other])
+        if printed is None or confirmed:
+            insert_missing(m, notes, candidates, old, new, durations, divisions, key, confirmed)
+        return
+    if len(notes) != len(candidates):
+        return
+    if old != new:
+        # Staff positions do not validate accidentals. Only change a plain
+        # natural pitch when homr and the printed glyph agree on its position.
+        if (not printed or key != "0" or total * unit != expected
+                or [int(n.findtext("duration")) for n in notes] != durations
+                or any(n.find("accidental") is not None or n.find("pitch/alter") is not None
+                       for n in notes + candidates)):
+            return
+        for a, b, event, candidate_event in zip(notes, candidates, printed, scanned_events([other])):
+            if (pitch_id(a) == pitch_id(b) or event != candidate_event
+                    or a.findtext("type") != b.findtext("type")
+                    or any(n.find("pitch") is None or n.find("tie") is not None
+                           or n.find("notations/tied") is not None for n in (a, b))):
+                continue
+            for tag in ("pitch/step", "pitch/octave"):
+                a.find(tag).text = b.findtext(tag)
+        return
+    if total * unit == expected or (old == ["rest"]):
+        return
+    if printed and scanned_events([other]) != printed:
+        return
+    # Change only the rhythmic fields. Preserve lyrics, ties, slurs and layout.
+    changes = []
+    for a, b, d in zip(notes, candidates, durations):
+        if int(a.findtext("duration")) == d:
+            continue
+        kind = b.findtext("type")
+        if (a.find("type") is None or not plain_duration(b, d, divisions)
+                or len(a.findall("dot")) != len(b.findall("dot"))
+                or a.find("beam") is not None or b.find("beam") is not None):
+            return
+        changes.append((a, d, kind))
+    for note, duration, kind in changes:
+        note.find("duration").text = str(duration)
+        note.find("type").text = kind
+
+
+def combine(first, other, rows=None):
+    """Keep ambiguous or complex passages intact instead of splicing voices."""
+    if any(len(root.findall("part")) != 1 or any(n.text != "1" for n in root.iter("staves"))
+           for root in (first, other)):
+        return
+    part = first.find("part")
+    left, right = list(bars(part)), list(bars(other.find("part")))
+    if len(left) != len(right):
+        return
+    alternatives = {a[0]: b[0] for a, b in zip(left, right)}
+    printed = printed_bars(part, rows, alternatives)
+    for (m, div, meter), (candidate, other_div, other_meter) in zip(left, right):
+        if meter == other_meter and m.get("number") == candidate.get("number"):
+            reconcile_bar(m, candidate, div, other_div, meter, printed.get(m))
+
+
 if __name__ == "__main__":
     tree = ET.parse(sys.argv[2])
-    with pdfium.PdfDocument(sys.argv[1]) as doc:
-        rows = refine(doc, tree.getroot())
     output = Path(sys.argv[3])
     baseline = output.with_name("baseline")
+    if "--combine" in sys.argv[4:]:
+        rows = None
+        if pdfium:
+            with pdfium.PdfDocument(sys.argv[1]) as doc:
+                pages = [staff_rows(page) for page in doc]
+                if all(pages):
+                    rows = [row for page in pages for row in page]
+        original = ET.tostring(tree.getroot())
+        combine(tree.getroot(), ET.parse(baseline).getroot(), rows)
+        if original == ET.tostring(tree.getroot()):
+            output.write_bytes(Path(sys.argv[2]).read_bytes())
+            sys.exit(0)
+    else:
+        with pdfium.PdfDocument(sys.argv[1]) as doc:
+            rows = refine(doc, tree.getroot())
     if "--check" in sys.argv[4:] and baseline.exists():
         if not better_scan(ET.parse(baseline).getroot(), tree.getroot(), rows):
             sys.exit(0)

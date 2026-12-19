@@ -71,7 +71,7 @@ try {
   await page.waitForSelector("#paper canvas");
   assert.equal(await page.textContent("#pages"), "2 / 2");
   await page.goto("/scores/1/musicxml");
-  const xmlFile = process.env.NOTERA_TEST_OMR === "1" ? "3/download" : "1/revisions/2";
+  const xmlFile = process.env.NOTERA_TEST_OMR === "1" ? "4/download" : "1/revisions/2";
   assert.equal(await page.getAttribute("body","data-source"), "/scores/1/files/" + xmlFile);
   await page.goto("/scores/1/arrangements/2");
   await page.waitForSelector("#paper .note");

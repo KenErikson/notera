@@ -24,7 +24,11 @@ if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
     cat >engines/audiveris <<'SH'
 #!/bin/sh
 sleep 1
-echo '<score-partwise/>' >input.xml
+if test -f "$OMR_FIXTURE.audiveris"; then
+    cp "$OMR_FIXTURE.audiveris" input.xml
+else
+    echo '<score-partwise/>' >input.xml
+fi
 SH
     cat >engines/homr <<'SH'
 #!/bin/sh
@@ -143,13 +147,25 @@ if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
         return 1
     }
     sed -i 's/tempo="84"/tempo="96"/' "$OMR_FIXTURE"
+    # Audiveris has the title but undercounts the first bar. homr has the rhythm.
+    sed -e 's/Flute/Combined study/' -e '0,/<duration>2/s//<duration>1/' \
+        -e '0,/<type>quarter/s//<type>eighth/' "$OMR_FIXTURE" >"$OMR_FIXTURE.audiveris"
     run=$(rerun)
     test "${#run}" = 32
     test "$(rerun)" = "$run"
     wait_for_result "$run" 4
     test "$(request "$endpoint")" = 4
     request /scores/1/files/4/download >rerun.musicxml
-    cmp "$OMR_FIXTURE" rerun.musicxml
+    python3 - <<'PYTEST'
+import xml.etree.ElementTree as ET
+score = ET.parse("rerun.musicxml")
+assert score.findtext(".//part-name") == "Combined study"
+assert score.findtext(".//note/duration") == "2"
+assert score.findtext(".//note/type") == "quarter"
+PYTEST
+    request / >combined-library
+    grep -q 'rehearsal (Audiveris + homr).musicxml' combined-library
+    mv "$OMR_FIXTURE.audiveris" saved-audiveris
     mv "$OMR_FIXTURE" saved-fixture
     failed=$(rerun)
     test "$failed" != "$run"
@@ -158,6 +174,7 @@ if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
     test "$(request "$endpoint")" = 4
     request /scores/1/files/3/download >earlier.musicxml
     cmp recognized.musicxml earlier.musicxml
+    cp recognized.musicxml "$OMR_FIXTURE"
     request /scores/1/files/2/download >original.pdf
     cmp "$pdf" original.pdf
 fi
