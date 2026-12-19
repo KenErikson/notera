@@ -11,13 +11,39 @@ let count = 0;
 let zoom = 100;
 let draw, pause, preload, reflow;
 const pageKey = "notera-page:" + (source || location.pathname);
+const position = find("#position");
+let pageForNote;
 function savedPage() {
+  if (position) {
+    const {page, note} = position.dataset;
+    const anchored = note && pageForNote?.("pitch-" + note);
+    return anchored > 0 && anchored <= count ? anchored : Math.min(Number(page), count);
+  }
   try {
     const saved = Number(sessionStorage.getItem(pageKey));
     if (Number.isInteger(saved) && saved > 0 && saved <= count) return saved;
   } catch { /* Storage is optional. */ }
   return 1;
 }
+// Serialize turns so an earlier request cannot overwrite a later one.
+let saving = Promise.resolve();
+function remember(number) {
+  if (!position) {
+    try { sessionStorage.setItem(pageKey, number); } catch { /* Storage is optional. */ }
+    return;
+  }
+  const body = new URLSearchParams(new FormData(position));
+  body.set("page", number);
+  const note = paper.querySelector(".note[id^='pitch-']")?.id;
+  if (note) body.set("note", note.slice(6));
+  saving = saving.then(async () => {
+    const response = await fetch(position.action, {
+      method:"POST", body, keepalive:true, redirect:"error"
+    });
+    if (!response.ok) throw Error("Position not saved");
+  }).catch(() => message("Couldn’t save your place. Check your connection or sign in again."));
+}
+
 let generation = 0;
 
 function message(text) {
@@ -47,7 +73,7 @@ async function show(number, reset = true) {
         if (generation === request) preload(number + 1);
       });
     }
-    try { sessionStorage.setItem(pageKey, page); } catch { /* Storage is optional. */ }
+    if (reset) remember(number);
     if (reset) stage.scrollTo(0, 0);
   } catch (error) {
     if (generation === request) {
@@ -142,6 +168,7 @@ async function music(bytes) {
     toolkit.redoLayout();
     count = toolkit.getPageCount();
   }
+  pageForNote = id => toolkit.getPageWithElement(id);
   reflow = () => {
     const next = layout();
     if (next.pageWidth === dimensions.pageWidth && next.pageHeight === dimensions.pageHeight) return;
@@ -252,7 +279,7 @@ try {
   if (format === "PDF") await pdf(bytes);
   else if (format === "MusicXML") await music(bytes);
   if (!count) throw new Error("No pages");
-  await show(savedPage());
+  await show(savedPage(), false);
 } catch (error) {
   console.error(error);
   message(document.body.dataset.catalog

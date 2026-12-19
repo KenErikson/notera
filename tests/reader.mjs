@@ -45,8 +45,18 @@ try {
   assert.match(await page.locator("#results li").first().innerText(), /Schubert/);
   await page.click("#close-catalog");
 
+  // Use two printed pages in both browsers for the single-page scan fixture.
+  const scan = await browser.newPage();
+  await scan.setContent('<div style="break-after:page">One</div>Two');
+  const pdf = await scan.pdf();
+  await scan.close();
+  const serveScan = route => route.fulfill({body:pdf, contentType:"application/pdf"});
+  await page.route("**/scores/2", serveScan);
   await page.goto("/scores/2/read");
   await page.waitForSelector("canvas");
+  const savedScan = page.waitForResponse(response => response.url().endsWith("/scores/2/position"));
+  await page.keyboard.press("PageDown");
+  assert.equal((await savedScan).status(), 204);
   assert.equal(await deployed.getAttribute("datetime"), stamp);
   await page.click("#larger");
   assert.equal(await page.innerText("#fit"), "110%");
@@ -158,8 +168,35 @@ try {
   }
   await page.unroute("**/scores/1/revisions/3");
   await testBatchUpload(page);
+  await page.goto("/");
+  await page.click("#upload-toggle");
+  await page.setInputFiles("#new-score", new URL("../fixtures/large.musicxml", import.meta.url).pathname);
+  await page.fill("#new-title", "Resume study");
+  await page.click("#upload button");
+  await page.locator(".recent a", {hasText:"Resume study"}).click();
+  await page.waitForSelector("#paper .note");
+  const saved = page.waitForResponse(response => response.url().endsWith("/position"));
+  await page.keyboard.press("PageDown");
+  assert.equal((await saved).status(), 204);
+  const anchor = await page.locator("#paper .note").first().getAttribute("id");
+
+  const tablet = await browser.newPage({
+    baseURL:process.env.APP_URL, viewport:{width:768,height:1024}, hasTouch:true
+  });
+  tablet.setDefaultTimeout(10000);
+  await tablet.goto("/login");
+  await tablet.getByLabel("Email").fill("musician@example.com");
+  await tablet.getByLabel("Password").fill(process.env.TEST_PASSWORD);
+  await tablet.getByRole("button", {name:"Sign in"}).click();
+  await tablet.locator(".recent a", {hasText:"Resume study"}).click();
+  await tablet.waitForSelector("#paper #" + anchor);
+  await tablet.route("**/scores/2", serveScan);
+  await tablet.goto("/scores/2/read");
+  await tablet.waitForSelector("#paper canvas");
+  assert.equal(await tablet.textContent("#pages"), "2 / 2");
+  await tablet.close();
   assert.deepEqual(errors,[]);
-  console.log("Verified catalog search, PDF zoom, recent attachment, music display, playback, looping, phone layout and branching.");
+  console.log("Verified catalog search, PDF zoom, recent attachment, music display, playback, looping, phone layout, branching and cross-device PDF and MusicXML resume.");
 } finally {
   await browser.close();
 }

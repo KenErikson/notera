@@ -99,6 +99,7 @@ request /scores/1/read >reader
 request /scores/1/revisions -d "_token=$(token reader)&operation=transpose&parent=0&interval=2"
 request /scores/1/revisions -d "_token=$(token reader)&operation=select&parent=0"
 request /scores/1/revisions -d "_token=$(token reader)&operation=pitch&parent=0&note=0&interval=1"
+request /scores/1/position -d "_token=$(token reader)&revision=2&page=1&note=4"
 stop
 tar -cf backup.tar storage
 mv storage original
@@ -113,6 +114,7 @@ request /scores/1 >download
 cmp "$fixture" download
 request /scores/1/read >reader
 grep -q 'data-source="/scores/1/revisions/2"' reader
+grep -q 'data-page="1" data-note="4"' reader
 request /scores/1/revisions/1 >transpose.musicxml
 request /scores/1/revisions/2 >pitch.musicxml
 grep -q '<fifths>2</fifths>' transpose.musicxml

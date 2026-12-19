@@ -331,6 +331,21 @@ async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::R
             .await
             .assert_redirect();
     }
+    let bookmark = [("revision", "0"), ("page", "2"), ("note", "9")];
+    app.post("/scores/1/position")
+        .acting_as(&other)
+        .form(bookmark)
+        .await
+        .assert_not_found();
+    app.post("/scores/1/position")
+        .acting_as(&owner)
+        .form(bookmark)
+        .await
+        .assert_status(204);
+    app.get("/scores/1/read")
+        .acting_as(&owner)
+        .await
+        .assert_see_html(r#"data-page="2" data-note="9""#);
     let endpoint = "/scores/1/revisions";
     let up = [
         ("parent", "0"),
@@ -347,6 +362,15 @@ async fn arrangements_are_private_and_can_branch(app: Application) -> laravel::R
         .form(up)
         .await
         .assert_redirect();
+    app.post("/scores/1/position")
+        .acting_as(&owner)
+        .form(bookmark)
+        .await
+        .assert_status(409);
+    app.get("/scores/1/read")
+        .acting_as(&owner)
+        .await
+        .assert_see_html(r#"data-page="1" data-note="""#);
     app.get("/scores/1/read")
         .acting_as(&other)
         .await

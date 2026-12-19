@@ -19,6 +19,11 @@
 </header>
 {% else %}
 <body data-source="/scores/{{ score.id }}{% if score.active_revision %}/revisions/{{ score.active_revision }}{% endif %}" data-format="{{ score.status }}">
+<form hidden id="position" method="post" action="/scores/{{ score.id }}/position"
+      data-page="{{ saved_page }}" data-note="{{ saved_note if saved_note is not none else '' }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="revision" value="{{ score.active_revision }}">
+</form>
 <header>
   <a id="library" href="/#piece-{{ piece.id }}" aria-label="Back to library">← {{ brand }}</a>
   <h1>{{ piece.title }}</h1>

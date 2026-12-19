@@ -15,6 +15,7 @@ struct Revision {
 
 pub fn routes(route: &mut Router) {
     route.get("/scores/{id}/read", reader);
+    route.post("/scores/{id}/position", save_position);
     route.post("/scores/{id}/revisions", revise);
     route.get("/scores/{id}/revisions/{version}", export);
 }
@@ -41,6 +42,44 @@ async fn snapshot(score: &Score, version: u64) -> laravel::Result<String> {
     Ok(revision.snapshot)
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+struct Position {
+    revision: u64,
+    page: u32,
+    note: Option<u32>,
+}
+
+async fn save_position(
+    user: Authenticated<User>,
+    Params(id): Params<u64>,
+    Valid(position): Valid<Position>,
+) -> laravel::Result<Response> {
+    let score = owned_score(user.id, id).await?;
+    if position.revision != score.active_revision {
+        return Err(laravel::abort(409));
+    }
+    if position.page == 0 || (position.note.is_some() && score.status != "MusicXML") {
+        return Err(laravel::abort(422));
+    }
+    db::transaction(async |tx| {
+        tx.query(
+            "INSERT INTO reading_positions (score_id, revision, page, note)
+                  VALUES (?, ?, ?, ?) ON CONFLICT(score_id, revision)
+                  DO UPDATE SET page = excluded.page, note = excluded.note",
+        )
+        .bind(id)
+        .bind(position.revision)
+        .bind(position.page)
+        .bind(position.note)
+        .statement()
+        .await?;
+        Ok(())
+    })
+    .await?;
+    Ok(laravel::http::StatusCode::NO_CONTENT.into_response())
+}
+
 async fn reader(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
     let score = owned_score(user.id, id).await?;
     let piece = owned_piece(user.id, score.piece_id).await?;
@@ -57,10 +96,16 @@ async fn reader(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::
     } else {
         false
     };
+    let (saved_page, saved_note) = db::table("reading_positions")
+        .filter(db::col("score_id").eq(id) & db::col("revision").eq(score.active_revision))
+        .select(["page", "note"])
+        .first::<(u64, Option<u64>)>()
+        .await?
+        .unwrap_or((1, None));
     let recognizing = score.status == "PDF" && omr::running(&score.path);
     Ok(view(
         "reader",
-        data! { score, piece, history, editable, recognizing },
+        data! { score, piece, history, editable, recognizing, saved_page, saved_note },
     ))
 }
 
