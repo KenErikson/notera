@@ -48,7 +48,7 @@ def rhythm(measure, marks, beams, space, divisions):
     # Only replace a monophonic bar when the printed rhythm fills exactly 4/4
     # and every printed pitch is supported by a recognized pitch in this bar.
     notes = measure.findall("note")
-    if len({n.findtext("voice", "1") for n in notes}) != 1:
+    if not notes or len({n.findtext("voice", "1") for n in notes}) != 1:
         return
     if any(n.tag not in ("note", "backup") for n in list(measure)[
             list(measure).index(notes[0]):list(measure).index(notes[-1])+1]):
@@ -62,6 +62,7 @@ def rhythm(measure, marks, beams, space, divisions):
         return
     voice = notes[0].findtext("voice", "1")
     result = []
+    inserted = set()
     index = total = 0
     for x, c, y, h in events:
         beam = None
@@ -84,6 +85,7 @@ def rhythm(measure, marks, beams, space, divisions):
                     return
                 note = ET.fromstring("<note><duration/><voice>1</voice><type/></note>")
                 note.insert(0, copy.deepcopy(source.find("pitch")))
+                inserted.add(note)
             spans = [(a,b) for a,b in beams if a-space*.3 <= x <= b+space*.3]
             if len(spans) > 1:
                 return
@@ -132,15 +134,66 @@ def rhythm(measure, marks, beams, space, divisions):
     if [(n.findtext("duration"), n.findtext("type")) for n in notes] == [
             (n.findtext("duration"), n.findtext("type")) for n in result]:
         return
+    # A recovered rest breaks a tie in this single voice. Keep ties at
+    # measure boundaries, where the partner may be in another system.
+    previous = None
+    for i, note in enumerate(result):
+        if note.find("pitch") is None:
+            continue
+        if previous is not None and i > previous + 1:
+            for endpoint, kind in ((result[previous], "start"), (note, "stop")):
+                for parent, tag in [(endpoint, "tie")] + [
+                        (n, "tied") for n in endpoint.findall("notations")]:
+                    for tie in parent.findall(f"{tag}[@type='{kind}']"):
+                        parent.remove(tie)
+        previous = i
     offset = list(measure).index(notes[0])
     for n in notes + measure.findall("backup"):
         measure.remove(n)
     measure[offset:offset] = result
+    if result[-1] in inserted:
+        return result[-1]
+
+
+def complete_tie(last, following):
+    # Only for a newly recovered final pitch, backed by both a printed
+    # and a playback tie stop on the very next note.
+    if last is None or following.find("barline") is not None:
+        return
+    first = following.find("note")
+    if (first is None or first.find("tie[@type='stop']") is None
+            or first.find("notations/tied[@type='stop']") is None):
+        return
+    if any(last.findtext("pitch/"+k, "0") != first.findtext("pitch/"+k, "0")
+           for k in ("step", "alter", "octave")):
+        return
+    last.insert(list(last).index(last.find("duration"))+1, ET.Element("tie", type="start"))
+    ET.SubElement(ET.SubElement(last, "notations"), "tied", type="start")
+
+
+def opening_repeat(row, measure):
+    # A pair of repeat dots between the key signature and first note
+    # can be misread as another flat at the start of a treble system.
+    left, _, space, marks, _ = row
+    if measure.find("barline[@location='left']") is not None:
+        return
+    first = min((x for c, x, _, _ in marks if c in "œ˙w‰ŒÓ∑"), default=left)
+    dots = sorted((y, x) for c, x, y, h in marks
+                  if c == "™" and 5 < (x-left)/space < 9 and x < first and .25 < h < .5)
+    if len(dots) != 2:
+        return
+    (low, x), (high, other) = dots
+    if 1.2 < low < 1.6 and abs(high-low-1) < .1 and abs(x-other) < .1*space:
+        bar = ET.fromstring('<barline location="left"><bar-style>heavy-light</bar-style>'
+                            '<repeat direction="forward"/></barline>')
+        measure.insert(next((i for i, e in enumerate(measure) if e.tag != "print"), 0), bar)
 
 
 def refine_row(row, measures, part, meter, divisions):
     left, right, space, marks, beams = row
+    opening_repeat(row, measures[0])
     scale = (right-left)/sum(float(m.get("width")) for m in measures)
+    recovered = None
     for m in measures:
         end = left + scale*float(m.get("width"))
         local = [mark for mark in marks if left <= mark[1] < end]
@@ -149,6 +202,7 @@ def refine_row(row, measures, part, meter, divisions):
         time = m.find("attributes/time")
         if time is not None:
             meter = (time.findtext("beats"), time.findtext("beat-type"))
+        previous, recovered = recovered, None
         rest = m.find("attributes/measure-style/multiple-rest")
         if rest is not None and rest.text == "1" and m.find("note/rest") is not None:
             digits = [c for c,_,y,h in local if c.isdigit() and 4.3 < y < 6 and 1.7 < h < 2.5]
@@ -159,7 +213,9 @@ def refine_row(row, measures, part, meter, divisions):
                     extra.append(copy.deepcopy(m.find("note")))
                     part.insert(list(part).index(m)+i, extra)
         elif meter == ("4","4") and divisions:
-            rhythm(m, local, beams, space, divisions)
+            recovered = rhythm(m, local, beams, space, divisions)
+            if not any(m.find(tag) is not None for tag in ("backup", "forward", "note/chord")):
+                complete_tie(previous, m)
     return meter, divisions
 
 
@@ -394,6 +450,7 @@ def refine(doc, root):
     before = len(part)
     for row, measures in zip(rows, systems):
         meter, divisions = refine_row(row, measures, part, meter, divisions)
+    clean_slurs(part)
     if len(part) != before and first.get("number") == "1":
         for i, m in enumerate(part.findall("measure"), 1):
             m.set("number", str(i))

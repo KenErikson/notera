@@ -110,3 +110,40 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(expected, [(0, "eighth"), ("rest", "eighth"),
                                     (1, "eighth"), ("bars", "3")])
         self.assertEqual(omr.distance(expected, expected[:1]+expected[2:]), 1)
+
+    def test_opening_repeat_requires_aligned_pair_before_music(self):
+        measure = ET.fromstring('<measure><print/><attributes/><note/></measure>')
+        marks = [("™", 34, 1.4, .37), ("œ", 48, 3, 1)]
+        row = (0, 100, 5, marks, [])
+        omr.opening_repeat(row, measure)
+        self.assertIsNone(measure.find("barline"))
+        marks.append(("™", 34, 2.4, .37))
+        omr.opening_repeat(row, measure)
+        omr.opening_repeat(row, measure)
+        self.assertEqual(len(measure.findall("barline")), 1)
+        self.assertEqual(measure[1].find("repeat").get("direction"), "forward")
+
+    def test_recovered_rest_breaks_playback_and_printed_ties(self):
+        measure = ET.fromstring('<measure>' + ''.join(
+            '<note><pitch><step>E</step><octave>4</octave></pitch>'
+            f'<duration>4</duration><tie type="{kind}"/><type>half</type>'
+            f'<notations><tied type="{kind}"/></notations></note>'
+            for kind in ("start", "stop")) + '</measure>')
+        marks = [("œ", 10, -.5, 1), ("Œ", 25, 0, 1), ("˙", 40, -.5, 1)]
+        omr.rhythm(measure, marks, [], 5, 2)
+        self.assertIsNotNone(measure.find("note/rest"))
+        self.assertIsNone(measure.find(".//tie"))
+        self.assertIsNone(measure.find(".//tied"))
+
+    def test_recovered_last_note_requires_matching_tie_stop(self):
+        note = ET.fromstring('<note><pitch><step>A</step><octave>4</octave></pitch>'
+                             '<duration>1</duration><type>eighth</type></note>')
+        following = ET.fromstring('<measure><note><pitch><step>G</step><octave>4</octave>'
+                                  '</pitch><tie type="stop"/><notations><tied type="stop"/>'
+                                  '</notations></note></measure>')
+        omr.complete_tie(note, following)
+        self.assertIsNone(note.find("tie"))
+        following.find(".//step").text = "A"
+        omr.complete_tie(note, following)
+        self.assertIsNotNone(note.find("tie[@type='start']"))
+        self.assertIsNotNone(note.find("notations/tied[@type='start']"))
