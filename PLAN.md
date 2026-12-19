@@ -1,80 +1,80 @@
 # Notera development plan
 
-**First rehearsal test** — A musician signs in, adds a PDF and a MusicXML part, finds both again next week, prints the part in two keys and listens to either version. The original files and both arrangements survive a restart.
+**Put a tablet on the piano or music stand, open a piece and start playing.** The player should be able to keep both hands on the instrument through a page turn. Before practice, they can find music, bring in their own score, change key or instrument, and hear how the music goes.
 
-This is a proposed sequence for one developer. Start with a private hosted application with individual accounts and one melodic part. Use the library after step 3. Target the first usable rehearsal release at step 5. Add listening in step 6. Keep PDF storage useful even if every experiment with structured music fails.
+Every change should advance this goal unless explicitly requested otherwise. When priorities compete, favor a quick start, readable notation and uninterrupted playing. See the [README](README.md) for what works today.
 
-## 1. Prepare a small test collection
+## First release — find music on desktop, play it on tablet
 
-- Write a four-bar MusicXML melody with a key change, accidental, rest and tied note. Record the expected written notes and sounding pitches after transposing up a major second.
-- Add a PDF, a B-flat instrument part, a multi-voice piano passage, a repeat, a large score and a malformed file. Use self-authored or cleared fixtures in Git. Keep personal scores outside the repository.
-- Mark each case as editable, view-only or expected to fail. Initially require editing only for the melody. Use the other cases to expose silent data loss and performance problems.
+Run Notera privately on your own server first. Save originals, library metadata, recognition results, corrections and arrangements on the server so both devices see the same music. The browser can cache files for speed, but clearing its data must never lose saved work.
 
-**Done when** each example has an expected result that can be checked without trusting Notera's own output.
+**Cross-device test** — Find or import a piece on desktop, save an arrangement and close the browser. Sign in on a tablet with an empty cache and play that arrangement without transferring files or repeating recognition. Verify it still opens after a server restart.
 
-## 2. Test the two riskiest assumptions separately
+## 1. Make the tablet reader fast at the stand
 
-Timebox each experiment to one or two focused sessions. Record versions, measurements, limitations and the decision in the repo. Both experiments can start after step 1.
+- Give recent music a direct path back to the last score, arrangement and reading position. Keep file management and editing out of the way while playing.
+- Make the notation legible at arm’s length in portrait and landscape. Use large touch targets and keep controls clear of the music. Preserve the musical position when the layout changes.
+- Show the first readable page as soon as possible. Load upcoming pages ahead of turns and keep recognition and piano sample loading off the path to reading.
 
-### 2a. Can we safely change a note?
+**Stand test** — On a real tablet, open a recent piece from a cold start, rotate the screen and play through several pages. Record taps, time to readable music, page-turn delay and peak memory for short and large scores. Track regressions on the same device.
 
-1. Load the melody in a small browser page with Verovio. Click a note, map it back to its source, change the pitch in Rust, render again and find the same note after a page resize and reload.
-2. Start with targeted changes to a preserved MusicXML document. Compare an unchanged export and an edited export with the source in an independent reader. Check pitches, spelling, durations, ties, lyrics, voices and unknown elements where present. Measure first render and edit latency on the large fixture.
-3. Decide how to store editable scores. Keep the document approach if it preserves unrelated content. Otherwise try a small typed model with source references and explicit limits on export. Assign persistent application IDs if renderer IDs change. Treat SVG and playback data as disposable.
+## 2. Turn pages hands-free
 
-**Decision** — Require reliable selection and faithful export for supported inputs. If either fails, continue the library and viewer while narrowing the editable subset. Never silently flatten unsupported music.
+- Test a Bluetooth page-turn pedal with the existing keyboard controls first. Support forward and back, including on unrecognized scans. Keep touch controls available for immediate recovery.
+- During app playback, turn from the known musical position. For live playing, compare MIDI input from a digital piano with microphone-based score following on an acoustic piano. Leave the choice open until tested.
+- Start with offline MIDI and MP3 alignment in section 4. Replay those performances one event or audio frame at a time, without looking ahead, to test whether the tracker can locate the player in time to turn the page. Then test live MIDI and microphone input at the piano.
+- Let the player control how early the next page appears without hiding bars still being played. When tracking loses confidence, hold the page and let the player reposition it.
 
-### 2b. Is the preferred web stack comfortable to maintain?
+**Playing test** — Play a multi-page piece with pauses, tempo changes, repeats and a restart mid-piece. Count early, late, missed and false turns, and check how easily the player can recover.
 
-The [official Laravel Rust installation guide](https://laravel.com/rust/docs) describes a beta with possible breaking changes. Try a pinned version with sign-in, a protected server-rendered form, SQLite migration, file upload, retrieval and one integration test. Check licensing, packaging and template iteration. Measure incremental builds and focused native tests separately from WASM builds.
+## 3. Find music without running a public score library
 
-**Decision** — Keep Laravel Rust if this works with little custom infrastructure. If blocked, try the same exercise with Axum and templates. Keep the Rust music code independent of either framework. Defer UI libraries until a specific interaction needs one.
+Build on external discovery such as OpenScore. Search by title or composer, show the source, format and available rights information, and open a result directly. Let the player explicitly save a permitted copy to their private library. Keep public scores at their sources, with at most a few attributed Creative Commons examples hosted by Notera.
 
-## 3. Deploy a private library with sign-in
+Let the player paste a direct file URL or a webpage URL. Look for standard links and embedded media, then let the player choose the score and any matching MIDI or MP3 reference before saving. Keep the original URL with the piece. **Source-specific parsing is out of scope.** If the page exposes no usable files, offer a direct link or manual upload.
 
-Depends on 2b. This can proceed while 2a is unresolved.
+**Discovery test** — Find an unfamiliar piece, preview it and start playing without manually moving files. Test a direct score link, a webpage with multiple scores and recordings, and a page with no usable links. Verify a source outage leaves previously saved music usable.
 
-- Deploy one application over HTTPS with persistent storage. Start with invitation-only accounts, sign-in, sign-out and account recovery. Test session expiry and CSRF protection before accepting uploads.
-- Keep metadata in SQLite and immutable originals in a private data directory. Scope every query and file download to the signed-in owner, including future revisions and exports. Associate multiple source files with one piece. Store checksums and keep user filenames separate from storage paths.
-- Add PDF and uncompressed MusicXML import, title and composer editing, search, one collection per rehearsal if desired, PDF viewing and original download. Report failed parsing separately from successful file storage.
-- Define retention and deletion behavior. Limit file sizes, disable external XML resources, isolate untrusted previews, handle interrupted imports and test backup and restore of both metadata and files.
+## 4. Import and recognize notation accurately
 
-**Done when** automated tests confirm that a second account cannot list, read or modify the first account’s files even with known IDs. Verify that a musician can assemble a rehearsal collection, restart, find a part and recover byte-identical originals from a restored backup.
+- Accept PDFs, images and MusicXML. Parse structured notation directly. Show PDF pages and photos immediately while optical music recognition (OMR) runs in the background. Preserve originals even if parsing fails.
+- Make recognition quality a core development track. Link recognized notes to their source locations so players can compare, correct and retry uncertain passages without re-entering the score.
+- Keep the backend score representation open. Compare preserved MusicXML with a typed model using real imports, corrections, transposition, playback and page tracking. Require reliable source mapping and explicit handling of unsupported notation. Never silently discard voices or symbols.
 
-## 4. Save the first musical edit with branching history
+### Check recognized notes against a performance
 
-Depends on 2a and 3. Start with a Rust music crate tested natively and compiled for WASM, plus a small browser adapter. Add a workspace test command and CI checks for both targets.
+Attach an optional MIDI or MP3 file from URL import or upload. Start with MIDI note events, then estimate pitches and note onsets from solo piano MP3s. Align the performance to measures and beats, allowing for tempo changes and repeats. Keep the mapping to the printed page for later score following.
 
-- Show the score and its editing limits. Validate exact fractional durations and preserve part, measure and note identity. Implement one pitch correction through a command.
-- Save the import as a root revision. Each successful command stores a complete, versioned snapshot with its score, parent, operation and timestamp. Save the snapshot and active revision together. Failed edits leave the current revision intact.
-- Let the user revisit any revision and choose among its children. Delay merging, deltas and deduplication until there is evidence they are needed.
+Use mismatches to flag likely missing notes, wrong pitches and timing errors on the original page. Let the player review proposed corrections. If the recording follows a different arrangement or the alignment is uncertain, leave the notation intact.
 
-**Done when** editing A produces B, returning to A and editing again produces C, and both B and C reopen independently after restart. Automate this test and verify that another account cannot access either branch or attach a revision to it.
+**Comparison test** — Run the same pages through OMR alone, with MIDI and with MP3. Compare note errors, false suggestions and correction time. Include a mismatched recording to check that it flags no confident corrections.
 
-## 5. Transpose and print a rehearsal part
+**Recognition test** — Maintain independently checked examples of clean PDFs, skewed phone photos, accidentals, ties, chords and two-staff piano music with multiple voices. Measure pitch, onset, duration, voice and staff errors by input type, plus correction time per page. Compare against the previous version and manual entry. Use cleared fixtures and keep personal scores private.
 
-- Transpose the supported melody by a chosen interval as one revision. Handle key changes, accidental spelling and tied notes. Distinguish changing the sounding key from rewriting for a transposing instrument. Defer instrument conversion until the B-flat fixture passes.
-- Export MusicXML and provide a print layout for any supported revision. Check page breaks and clipping on paper or in a saved PDF.
+## 5. Hear the score and follow along
 
-**Done when** two keys printed from sibling revisions match the expected notes, reopen in another notation program and leave the source untouched. Ask a musician to play from the printout.
+Focus on a natural, expressive piano sound first. Test dynamics, sustain, overlapping notes and sample transitions by ear. Drive highlighting and page turns from the audio clock so the player can see the current notes across both staves. Support seeking by touch, tempo changes and passage loops.
 
-## 6. Add playback and evaluate repeat use
+**Listening test** — Start cold, seek into a chord, slow down, loop across a page break and follow a repeat. Check startup time, audible glitches and highlight drift against the sound throughout the piece.
 
-Playback can start after step 4. Finish printing first if working alone.
+## 6. Prepare a different key or instrument easily
 
-- Use the [Verovio MIDI and highlighting example](https://book.verovio.org/interactive-notation/playing-midi.html) to test local play, pause, seek and note highlighting. Derive highlighting from the audio clock. Test tempo changes, repeats and switching revisions during playback.
-- Compare a simple browser playback prototype with RustySynth only if needed. Record startup time, memory and audible glitches. Verify redistribution terms for the chosen engine and samples before bundling them.
-- Observe a musician doing the rehearsal test without guidance. Record time, mistakes, unsupported files and whether they return for another rehearsal.
+Make these simple preparation steps before playing. Live switching on stage is outside the performance target.
 
-**Release decision** — Fix lost work, misleading output and playback errors first. Choose the next feature from the biggest obstacle observed during actual use.
+- Let the player choose a target key and preview the result. Preserve key changes, accidental spelling, ties and rhythms.
+- Offer a separate instrument choice that rewrites the part while preserving concert pitch. Show written and sounding keys clearly. Keep piano playback available regardless of the written instrument.
+- Save and reopen arrangements without changing the original. Keep printing, export and version history available as supporting tools.
 
-## 7. Choose the next investment
+**Arrangement test** — Transpose a known melody up a major second, then prepare a B-flat clarinet part for the same sounding music. Check the written notes against independent fixtures and listen to both versions. Verify the original and arrangements survive a restart.
 
-| Observed need | First experiment | Evidence to continue |
-| --- | --- | --- |
-| Most music is scanned | Benchmark optical music recognition on representative pages against manual entry. Include correction time, model licensing and device limits. | Corrected parts take less work and retain links to the original pages. |
-| Players need new parts | Convert a concert-pitch melody for B-flat clarinet, then add range warnings and clef changes. | Written notes are playable and sound at the intended pitch. |
-| Players need accompaniment | Generate two deterministic chord options and a root-note bass line. Store each result as a branch. | A musician keeps an option and can regenerate selected bars without changing locked bars. |
-| Library use dominates | Improve setlist ordering, annotations or offline access based on rehearsal feedback. | A second rehearsal needs fewer workarounds. |
+## Engineering priorities
 
-Review privacy and retention before inviting external testers. Review rights and sharing controls before enabling distribution. Design conflict handling when adding offline writes. Defer public sharing, billing, advanced orchestration and a full notation editor until the core workflow earns repeat use.
+Use Rust and Laravel Rust. Keep music logic independently testable in Rust and measure browser and server performance on representative scores. Track import and recognition time separately from reader responsiveness. Protect private files and revisions with owner-scoped access, test backup and restore, and preserve byte-identical originals.
+
+Use the tests above to choose the next improvement based on what most often interrupts practice. Work on recognition and playback can proceed alongside reader improvements. A general notation editor and accompaniment generation are outside the core roadmap.
+
+## Later — consider hosting Notera for others
+
+Keep score storage separate from parsing, rendering and playback so a future hosted version could keep files and process notation entirely in each player’s browser. Avoid requiring a server upload or a server file ID in the music logic itself. Build only the private server-backed workflow for now.
+
+Before opening the service to others, evaluate browser storage limits, recognition performance on tablets and how players could transfer music between devices. Review copyright and takedown responsibilities for the proposed service before launch. Browser-only processing is an option to evaluate, not a guarantee against claims.
