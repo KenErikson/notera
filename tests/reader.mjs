@@ -175,6 +175,27 @@ try {
     assert.equal(await page.locator("#paper .note.playing").getAttribute("id"), "pitch-" + index);
   }
   await page.unroute("**/scores/1/files/1/revisions/3");
+  // An opening two-bar rest should lead directly into bar 3.
+  await page.route("**/scores/1/files/1/revisions/3", route => route.fulfill({
+    contentType:"application/xml",
+    body:`<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1"><attributes><divisions>1</divisions>
+          <time><beats>4</beats><beat-type>4</beat-type></time>
+          <clef><sign>G</sign><line>2</line></clef>
+          <measure-style><multiple-rest>2</multiple-rest></measure-style>
+        </attributes><note><rest measure="yes"/><duration>4</duration></note></measure>
+        <measure number="2"><note><rest measure="yes"/><duration>4</duration></note></measure>
+        <measure number="3"><note><pitch><step>C</step><octave>5</octave></pitch>
+          <duration>4</duration><type>whole</type></note></measure>
+      </part></score-partwise>`
+  }));
+  await page.reload();
+  await page.waitForSelector("#paper .multiRest");
+  assert.equal(await page.locator("#paper .measure").first().locator(".clef use").count(), 1);
+  await page.waitForSelector("#paper .note");
+  await page.unroute("**/scores/1/files/1/revisions/3");
   await testBatchUpload(page);
   await page.goto("/");
   await page.click("#upload-toggle");

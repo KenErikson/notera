@@ -237,6 +237,14 @@ async function music(bytes) {
       RETURN_DOM_FRAGMENT:true
     }).querySelector("svg");
     if (!svg) throw new Error("No music on this page");
+    // Verovio can echo the opening G clef (E050) as a small change
+    // clef (E07A) at the end of a multi-bar rest.
+    for (const rest of svg.querySelectorAll(".layer > .clef + .multiRest")) {
+      const echo = rest.previousElementSibling;
+      const staff = rest.closest(".staff");
+      if (staff?.querySelector(':scope > .clef use[*|href^="#E050-"]') &&
+          echo.querySelector('use[*|href^="#E07A-"]')) echo.remove();
+    }
     return svg;
   }
   draw = number => {
