@@ -9,7 +9,7 @@ const { source, format } = document.body.dataset;
 let page = 1;
 let count = 0;
 let zoom = 100;
-let draw, pause, rendering, reflow;
+let draw, pause, preload, reflow;
 const pageKey = "notera-page:" + (source || location.pathname);
 function savedPage() {
   try {
@@ -25,10 +25,10 @@ function message(text) {
   status.textContent = text;
 }
 
-function fit(width, height) {
+function fittedWidth(width, height) {
   const padding = parseFloat(getComputedStyle(stage).padding) * 2;
   const scale = Math.min((stage.clientWidth - padding) / width, (stage.clientHeight - padding) / height);
-  paper.style.width = Math.max(1, width * scale * zoom / 100) + "px";
+  return Math.max(1, width * scale * zoom / 100);
 }
 
 async function show(number, reset = true) {
@@ -42,6 +42,11 @@ async function show(number, reset = true) {
     const result = await draw(number, request);
     if (!result || generation !== request) return;
     paper.replaceChildren(result);
+    if (preload && number < count) {
+      requestAnimationFrame(() => {
+        if (generation === request) preload(number + 1);
+      });
+    }
     try { sessionStorage.setItem(pageKey, page); } catch { /* Storage is optional. */ }
     if (reset) stage.scrollTo(0, 0);
   } catch (error) {
@@ -60,21 +65,49 @@ async function pdf(bytes) {
     standardFontDataUrl: "/vendor/standard_fonts/", wasmUrl: "/vendor/wasm/"
   }).promise;
   count = documentPDF.numPages;
-  draw = async (number, request) => {
-    rendering?.cancel();
-    const sheet = await documentPDF.getPage(number);
-    if (request !== generation) return;
+  // Keep only one pending page. A turn can join a render already in progress.
+  let pending;
+  async function render(job) {
+    const sheet = await documentPDF.getPage(job.number);
+    if (pending !== job) return;
     const { width, height } = sheet.getViewport({ scale: 1 });
-    fit(width, height);
+    const displayWidth = fittedWidth(width, height);
     const ratio = Math.min(3, window.devicePixelRatio || 1);
-    const scale = Math.min(parseFloat(paper.style.width) * ratio / width, Math.sqrt(14000000 / (width * height)));
+    const scale = Math.min(displayWidth * ratio / width, Math.sqrt(14000000 / (width * height)));
     const viewport = sheet.getViewport({ scale });
     const canvas = document.createElement("canvas");
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
-    rendering = sheet.render({ canvas, viewport });
-    await rendering.promise;
-    return canvas;
+    job.task = sheet.render({ canvas, viewport });
+    await job.task.promise;
+    return { canvas, displayWidth };
+  }
+  function prepare(number) {
+    const key = [number, stage.clientWidth, stage.clientHeight, zoom, devicePixelRatio].join("/");
+    if (pending?.key !== key) {
+      pending?.task?.cancel();
+      pending = { number, key };
+      pending.result = render(pending);
+    }
+    return pending;
+  }
+  preload = number => {
+    const job = prepare(number);
+    job.result.catch(() => {
+      // A speculative failure should be retried when the player turns.
+      if (pending === job) pending = null;
+    });
+  };
+  draw = async (number, request) => {
+    const job = prepare(number);
+    try {
+      const result = await job.result;
+      if (request !== generation || !result) return;
+      paper.style.width = result.displayWidth + "px";
+      return result.canvas;
+    } finally {
+      if (pending === job) pending = null;
+    }
   };
 }
 
@@ -132,7 +165,7 @@ async function music(bytes) {
   draw = number => {
     const svg = sheet(number);
     const {width,height} = svg.viewBox.baseVal;
-    fit(width,height);
+    paper.style.width = fittedWidth(width,height) + "px";
     return svg;
   };
   find("#print").disabled = false;
