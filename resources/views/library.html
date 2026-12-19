@@ -225,6 +225,9 @@ document.addEventListener("drop", event => {
       {% endif %}
       {% if score.status == "PDF" %}
       <a href="/scores/{{ piece.id }}/files/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>
+      <form method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/recognition">
+        {{ csrf_field() }}<button aria-label="Rerun recognition for {{ score.filename }}">Rerun recognition</button>
+      </form>
       {% else %}<small>{{ score.status }}</small>{% endif %}
       <form method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/delete" data-confirm="Delete only “{{ score.filename }}”? The score will stay in your library.">
         {{ csrf_field() }}<button class="delete" aria-label="Delete file {{ score.filename }}">Delete file</button>

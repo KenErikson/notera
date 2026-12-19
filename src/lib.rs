@@ -84,6 +84,7 @@ fn routes(route: &mut Router) {
     revisions::routes(route);
     route.get("/scores/{piece}/files/{id}/download", download);
     route.get("/scores/{piece}/files/{id}/recognition", recognition);
+    route.post("/scores/{piece}/files/{id}/recognition", rerun_recognition);
     route.get("/scores/{piece}/files/{id}/preview", preview_pdf);
 }
 
@@ -518,25 +519,61 @@ async fn save_score(
     }
 }
 
-async fn recognition(
-    user: Authenticated<User>,
-    Params((piece_id, id)): Params<(u64, u64)>,
-) -> laravel::Result<Response> {
-    let score = revisions::attachment(user.id, piece_id, id).await?;
+async fn owned_pdf(user_id: u64, piece_id: u64, id: u64) -> laravel::Result<Score> {
+    let score = revisions::attachment(user_id, piece_id, id).await?;
     if score.status != "PDF" {
         return Err(laravel::abort(404));
     }
+    Ok(score)
+}
+
+async fn rerun_recognition(
+    user: Authenticated<User>,
+    Params((piece_id, id)): Params<(u64, u64)>,
+) -> laravel::Result<Redirect> {
+    let score = owned_pdf(user.id, piece_id, id).await?;
+    let run = omr::start(user.id, id, score.path, score.filename);
+    Ok(Redirect::to(format!(
+        "/scores/{piece_id}/files/{id}?recognizing=1&run={run}"
+    )))
+}
+
+#[laravel::query]
+struct RecognitionQuery {
+    #[default]
+    run: String,
+}
+
+async fn recognition(
+    user: Authenticated<User>,
+    Params((piece_id, id)): Params<(u64, u64)>,
+    Query(query): Query<RecognitionQuery>,
+) -> laravel::Result<Response> {
+    let score = owned_pdf(user.id, piece_id, id).await?;
     let state = if omr::running(&score.path) {
         "pending".to_string()
     } else {
+        // A failed retry must not be reported as a successful earlier scan.
+        // Before reruns were supported, exports had no run ID.
+        let prefix = format!("{}.", score.path);
+        let target = format!("{}{}.musicxml", prefix, query.run);
         Score::query()
             .filter(
                 Score::user_id.eq(user.id)
-                    & Score::piece_id.eq(score.piece_id)
-                    & Score::path.eq(format!("{}.musicxml", score.path)),
+                    & Score::piece_id.eq(piece_id)
+                    & Score::status.eq("MusicXML"),
             )
-            .first()
+            .order_by(Score::id.desc())
+            .get()
             .await?
+            .into_iter()
+            .find(|file| {
+                if query.run.is_empty() {
+                    file.path.starts_with(&prefix) && file.path.ends_with(".musicxml")
+                } else {
+                    file.path == target
+                }
+            })
             .map_or_else(|| "unavailable".to_string(), |xml| xml.id.to_string())
     };
     Ok(([("cache-control", "private, no-store")], state).into_response())
@@ -554,10 +591,7 @@ async fn preview_pdf(
     user: Authenticated<User>,
     Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<Response> {
-    let score = revisions::attachment(user.id, piece_id, id).await?;
-    if score.status != "PDF" {
-        return Err(laravel::abort(404));
-    }
+    let score = owned_pdf(user.id, piece_id, id).await?;
     let bytes = storage::disk("local")?.get(&score.path).await?;
     mark_recent(user.id, score.piece_id, Some(score.id)).await?;
     Ok((

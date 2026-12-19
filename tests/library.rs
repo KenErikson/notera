@@ -146,6 +146,13 @@ async fn private_round_trip(app: Application) -> laravel::Result<()> {
         preview.bytes().as_ref(),
         include_bytes!("../fixtures/rehearsal.pdf")
     );
+    for (path, user) in [
+        ("/scores/1/files/2/recognition", &other),
+        ("/scores/1/files/1/recognition", &owner),
+        ("/scores/2/files/2/recognition", &owner),
+    ] {
+        app.post(path).acting_as(user).await.assert_not_found();
+    }
     app.get("/scores/1/files/2/preview")
         .acting_as(&other)
         .await

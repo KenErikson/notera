@@ -1,7 +1,7 @@
 use crate::{Score, create, storage};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     fs,
     io::Read,
     path::Path,
@@ -127,23 +127,39 @@ fn recognize(pdf: &[u8], engines: [&Path; 2]) -> Option<(&'static str, String)> 
     attempt(engines[1], false, pdf, None).map(|(xml, _)| ("homr", xml))
 }
 
-static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+static RUNNING: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
 pub fn running(source: &str) -> bool {
-    RUNNING.lock().unwrap().contains(source)
+    RUNNING.lock().unwrap().contains_key(source)
 }
 
-pub fn start(user_id: u64, score_id: u64, source: String, filename: String) {
-    RUNNING.lock().unwrap().insert(source.clone());
+pub fn start(user_id: u64, score_id: u64, source: String, filename: String) -> String {
+    let run = {
+        let mut jobs = RUNNING.lock().unwrap();
+        if let Some(run) = jobs.get(&source) {
+            return run.clone();
+        }
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        jobs.insert(source.clone(), run.clone());
+        run
+    };
+    let path = format!("{source}.{run}.musicxml");
     laravel::task::spawn(async move {
-        if let Err(error) = attach(user_id, score_id, &source, &filename).await {
+        if let Err(error) = attach(user_id, score_id, &source, &filename, path).await {
             eprintln!("Could not attach MusicXML for {source}: {error}");
         }
         RUNNING.lock().unwrap().remove(&source);
     });
+    run
 }
 
-async fn attach(user_id: u64, score_id: u64, source: &str, filename: &str) -> laravel::Result<()> {
+async fn attach(
+    user_id: u64,
+    score_id: u64,
+    source: &str,
+    filename: &str,
+    path: String,
+) -> laravel::Result<()> {
     let permit = SLOTS.acquire().await.unwrap();
     let pdf = storage::disk("local")?.get(source).await?;
     let result = tokio::task::spawn_blocking(move || {
@@ -155,7 +171,6 @@ async fn attach(user_id: u64, score_id: u64, source: &str, filename: &str) -> la
         eprintln!("No usable OMR export for {source}. Check audiveris, homr and timeout on PATH.");
         return Ok(());
     };
-    let path = format!("{source}.musicxml");
     let stem = filename.rsplit_once('.').unwrap().0;
     let name = format!(
         "{} ({engine}).musicxml",

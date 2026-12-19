@@ -128,6 +128,38 @@ if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
     grep -q 'rehearsal (homr).musicxml' library
     request /scores/1/files/3/download >recognized.musicxml
     cmp "$OMR_FIXTURE" recognized.musicxml
+    grep -q 'Rerun recognition for rehearsal.pdf' library
+    endpoint=/scores/1/files/2/recognition
+    rerun() {
+        request "$endpoint" -d "_token=$(token library)" -D retry-headers >/dev/null
+        sed -n 's|^location: /scores/1/files/2?recognizing=1&run=\([a-f0-9]*\).*|\1|ip' retry-headers
+    }
+    wait_for_result() {
+        for attempt in {1..60}; do
+            result=$(request "$endpoint?run=$1")
+            if [[ $result != pending ]]; then test "$result" = "$2"; return; fi
+            sleep .1
+        done
+        return 1
+    }
+    sed -i 's/tempo="84"/tempo="96"/' "$OMR_FIXTURE"
+    run=$(rerun)
+    test "${#run}" = 32
+    test "$(rerun)" = "$run"
+    wait_for_result "$run" 4
+    test "$(request "$endpoint")" = 4
+    request /scores/1/files/4/download >rerun.musicxml
+    cmp "$OMR_FIXTURE" rerun.musicxml
+    mv "$OMR_FIXTURE" saved-fixture
+    failed=$(rerun)
+    test "$failed" != "$run"
+    wait_for_result "$failed" unavailable
+    mv saved-fixture "$OMR_FIXTURE"
+    test "$(request "$endpoint")" = 4
+    request /scores/1/files/3/download >earlier.musicxml
+    cmp recognized.musicxml earlier.musicxml
+    request /scores/1/files/2/download >original.pdf
+    cmp "$pdf" original.pdf
 fi
 if [[ ${NOTERA_BROWSER_TEST:-0} == 1 ]]; then
     TEST_PASSWORD="$password" node "$repo/tests/reader.mjs"

@@ -384,14 +384,16 @@ if (versions) {
 const recognition = find("#recognition");
 if (recognition) {
   const file = new URL(source, location.href);
-  const uploaded = new URLSearchParams(location.search).has("recognizing");
-  if (uploaded) recognition.hidden = false;
+  const params = new URLSearchParams(location.search);
+  const statusUrl = new URL("recognition", file);
+  if (params.has("run")) statusUrl.searchParams.set("run", params.get("run"));
+  if (params.has("recognizing")) recognition.hidden = false;
   recognition.querySelector("button").onclick = () => recognition.hidden = true;
   const label = recognition.querySelector("span");
   const bar = recognition.querySelector("progress");
   async function checkRecognition() {
     try {
-      const response = await fetch(new URL("recognition", file));
+      const response = await fetch(statusUrl);
       if (!response.ok) throw Error();
       const state = await response.text();
       if (state === "pending") {

@@ -81,6 +81,8 @@ For direct access on a trusted network, set `NOTERA_LOGIN_EMAIL` to an existing 
 
 ## PDF music recognition
 
+Open **Files & details** and choose **Rerun recognition** beside a saved PDF. The reader shows progress and links to the new MusicXML file when ready. Earlier files and arrangements stay available. Tapping again during recognition reopens the same job.
+
 The x86-64 Docker image includes [Audiveris](https://github.com/Audiveris/audiveris) 5.11.0 and [homr](https://github.com/liebharc/homr) 1.0.0 with CPU models. Rebuild the image when upgrading. The build downloads engine packages and models from GitHub and PyPI. Recognition runs locally.
 
 On agent-box the launchers live in `~/.local/bin`. Both systemd user services include that directory through their `omr.conf` drop-ins. Audiveris uses its bundled Java runtime with a 320 MiB heap limit. homr runs with a segmentation batch size of one and skips title detection. The sample PDF exceeded the original 806 MiB host's available memory and swap with homr and succeeded on the upgraded 6 GiB host.
