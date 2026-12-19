@@ -84,22 +84,22 @@ request /pieces/1/scores -F "_token=$(token library)" -F "score=@$fixture"
 request / >library
 grep -q 'rehearsal.musicxml' library
 request /pieces/1/scores -D headers -F "_token=$(token library)" -F "score=@$pdf"
-grep -qi 'location: /scores/1/file/2?recognizing=1' headers
+grep -qi 'location: /scores/1?recognizing=1' headers
 if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
-    test "$(request /scores/1/file/2/recognition)" = pending
-    request "/scores/1/file/2" >reader
+    test "$(request /scores/1/files/2/recognition)" = pending
+    request "/scores/1/files/2" >reader
     grep -q 'id="recognition"' reader
     for attempt in {1..50}; do
-        [[ $(request /scores/1/file/2/recognition) == pending ]] || break
+        [[ $(request /scores/1/files/2/recognition) == pending ]] || break
         sleep .1
     done
-    test "$(request /scores/1/file/2/recognition)" = 3
+    test "$(request /scores/1/files/2/recognition)" = 3
 fi
-request "/scores/1/file/1" >reader
-request /scores/1/file/1/revisions -d "_token=$(token reader)&operation=transpose&parent=0&interval=2"
-request /scores/1/file/1/revisions -d "_token=$(token reader)&operation=select&parent=0"
-request /scores/1/file/1/revisions -d "_token=$(token reader)&operation=pitch&parent=0&note=0&interval=1"
-request /scores/1/file/1/position -d "_token=$(token reader)&revision=2&page=1&note=4"
+request "/scores/1/files/1" >reader
+request /scores/1/files/1/revisions -d "_token=$(token reader)&operation=transpose&parent=0&interval=2"
+request /scores/1/files/1/revisions -d "_token=$(token reader)&operation=select&parent=0"
+request /scores/1/files/1/revisions -d "_token=$(token reader)&operation=pitch&parent=0&note=0&interval=1"
+request /scores/1/files/1/position -d "_token=$(token reader)&revision=2&page=1&note=4"
 stop
 tar -cf backup.tar storage
 mv storage original
@@ -110,23 +110,23 @@ request '/?q=winter' >library
 updated=$(grep -o 'data-seconds="[0-9]*"' library)
 test "$updated" != "$deployed"
 grep -q Etude library
-request /scores/1/file/1/original >download
+request /scores/1/files/1/download >download
 cmp "$fixture" download
-request "/scores/1/file/1" >reader
-grep -q 'data-source="/scores/1/file/1/revisions/2"' reader
+request /scores/1 >reader
+grep -q 'data-source="/scores/1/files/1/revisions/2"' reader
 grep -q 'data-page="1" data-note="4"' reader
-request /scores/1/file/1/revisions/1 >transpose.musicxml
-request /scores/1/file/1/revisions/2 >pitch.musicxml
+request /scores/1/files/1/revisions/1 >transpose.musicxml
+request /scores/1/files/1/revisions/2 >pitch.musicxml
 grep -q '<fifths>2</fifths>' transpose.musicxml
 grep -q '<step>C</step><alter>1</alter>' pitch.musicxml
-grep -q '/scores/1/file/2/preview' library
-request /scores/1/file/2/preview -D headers >preview
+grep -q '/scores/1/files/2/preview' library
+request /scores/1/files/2/preview -D headers >preview
 grep -qi '^content-type: application/pdf' headers
 grep -qi '^content-disposition: inline' headers
 cmp "$pdf" preview
 if [[ ${NOTERA_TEST_OMR:-0} == 1 ]]; then
     grep -q 'rehearsal (homr).musicxml' library
-    request /scores/1/file/3/original >recognized.musicxml
+    request /scores/1/files/3/download >recognized.musicxml
     cmp "$OMR_FIXTURE" recognized.musicxml
 fi
 if [[ ${NOTERA_BROWSER_TEST:-0} == 1 ]]; then
@@ -138,5 +138,5 @@ with sqlite3.connect("storage/app/database.sqlite") as db:
     assert db.execute("SELECT checksum FROM scores WHERE id = 1").fetchone()[0] == hashlib.sha256(open("download","rb").read()).hexdigest()
     db.execute("UPDATE sessions SET last_activity = 0")
 PY
-test "$(request /scores/1/file/1/original -o /dev/null -w '%{http_code}')" = 302
+test "$(request /scores/1/files/1/download -o /dev/null -w '%{http_code}')" = 302
 echo 'Verified CSRF, login, restored branches, metadata and bytes, SHA-256 and session expiry.'

@@ -363,6 +363,7 @@ if (versions) {
 
 const recognition = find("#recognition");
 if (recognition) {
+  const file = new URL(source, location.href);
   const uploaded = new URLSearchParams(location.search).has("recognizing");
   if (uploaded) recognition.hidden = false;
   recognition.querySelector("button").onclick = () => recognition.hidden = true;
@@ -370,7 +371,7 @@ if (recognition) {
   const bar = recognition.querySelector("progress");
   async function checkRecognition() {
     try {
-      const response = await fetch(location.pathname + "/recognition");
+      const response = await fetch(new URL("recognition", file));
       if (!response.ok) throw Error();
       const state = await response.text();
       if (state === "pending") {
@@ -379,7 +380,7 @@ if (recognition) {
       }
       if (/^\d+$/.test(state)) {
         const link = recognition.querySelector("a");
-        link.href = new URL(state, location.href);
+        link.href = new URL("../" + state, file);
         link.onclick = () => {
           const bpm = manualTempo();
           if (bpm) link.search = "?bpm=" + bpm;
@@ -387,7 +388,7 @@ if (recognition) {
         link.hidden = false;
         label.textContent = "MusicXML ready";
         bar.hidden = true;
-        const xmlResponse = await fetch(new URL(state + "/revisions/0", location.href));
+        const xmlResponse = await fetch(new URL("../" + state + "/revisions/0", file));
         if (!xmlResponse.ok || xmlResponse.redirected) throw Error();
         const {toolkit, xml} = await parseScore(new Uint8Array(await xmlResponse.arrayBuffer()));
         try {

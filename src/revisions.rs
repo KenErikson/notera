@@ -14,10 +14,14 @@ struct Revision {
 }
 
 pub fn routes(route: &mut Router) {
-    route.get("/scores/{piece}/file/{id}", reader);
-    route.post("/scores/{piece}/file/{id}/position", save_position);
-    route.post("/scores/{piece}/file/{id}/revisions", revise);
-    route.get("/scores/{piece}/file/{id}/revisions/{version}", export);
+    route.get("/scores/{piece}", resume);
+    route.get("/scores/{piece}/pdf", pdf);
+    route.get("/scores/{piece}/musicxml", musicxml);
+    route.get("/scores/{piece}/arrangements/{version}", arrangement);
+    route.get("/scores/{piece}/files/{id}", reader);
+    route.post("/scores/{piece}/files/{id}/position", save_position);
+    route.post("/scores/{piece}/files/{id}/revisions", revise);
+    route.get("/scores/{piece}/files/{id}/revisions/{version}", export);
 }
 
 pub(super) async fn owned_score(user_id: u64, id: u64) -> laravel::Result<Score> {
@@ -88,13 +92,65 @@ async fn save_position(
     Ok(laravel::http::StatusCode::NO_CONTENT.into_response())
 }
 
+async fn resume(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
+    open_preferred(user.id, id, None).await
+}
+
+async fn pdf(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
+    open_preferred(user.id, id, Some("PDF")).await
+}
+
+async fn musicxml(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
+    open_preferred(user.id, id, Some("MusicXML")).await
+}
+
+async fn open_preferred(user_id: u64, id: u64, format: Option<&str>) -> laravel::Result<View> {
+    let piece = owned_piece(user_id, id).await?;
+    let files = piece_files(&piece).await?;
+    let Some(file) = preferred_file(&piece, &files, format) else {
+        return if format.is_none() {
+            Ok(settings_view(piece, files))
+        } else {
+            Err(laravel::abort(404))
+        };
+    };
+    render_reader(piece, file).await
+}
+
+async fn arrangement(
+    user: Authenticated<User>,
+    Params((piece_id, version)): Params<(u64, u64)>,
+) -> laravel::Result<View> {
+    let piece = owned_piece(user.id, piece_id).await?;
+    let file_id = db::table("revisions")
+        .filter(db::col("id").eq(version))
+        .select(["score_id"])
+        .first::<(u64,)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?
+        .0;
+    let mut score = attachment(user.id, piece_id, file_id).await?;
+    if score.active_revision != version {
+        update!(score {
+            active_revision: version
+        })
+        .await?;
+    }
+    render_reader(piece, &score).await
+}
+
 async fn reader(
     user: Authenticated<User>,
     Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<View> {
     let score = attachment(user.id, piece_id, id).await?;
     let piece = owned_piece(user.id, score.piece_id).await?;
-    mark_recent(user.id, piece.id, Some(score.id)).await?;
+    render_reader(piece, &score).await
+}
+
+async fn render_reader(piece: Piece, score: &Score) -> laravel::Result<View> {
+    let id = score.id;
+    mark_recent(piece.user_id, piece.id, Some(id)).await?;
     let history = db::table("revisions")
         .filter(db::col("score_id").eq(score.id))
         .select(["id", "parent_id", "operation"])
@@ -102,7 +158,7 @@ async fn reader(
         .get::<(u64, u64, String)>()
         .await?;
     let editable = if score.status == "MusicXML" {
-        let xml = snapshot(&score, score.active_revision).await?;
+        let xml = snapshot(score, score.active_revision).await?;
         notera_music::editable(&xml)
     } else {
         false
@@ -214,5 +270,5 @@ async fn revise(
         Ok(())
     })
     .await?;
-    Ok(Redirect::to(format!("/scores/{piece_id}/file/{id}")).into_response())
+    Ok(Redirect::to(format!("/scores/{piece_id}")).into_response())
 }

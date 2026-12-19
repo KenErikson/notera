@@ -18,8 +18,8 @@
   </form>
 </header>
 {% else %}
-<body data-source="/scores/{{ piece.id }}/file/{{ score.id }}{% if score.active_revision %}/revisions/{{ score.active_revision }}{% else %}/original{% endif %}" data-format="{{ score.status }}">
-<form hidden id="position" method="post" action="/scores/{{ piece.id }}/file/{{ score.id }}/position"
+<body data-source="/scores/{{ piece.id }}/files/{{ score.id }}{% if score.active_revision %}/revisions/{{ score.active_revision }}{% else %}/download{% endif %}" data-format="{{ score.status }}">
+<form hidden id="position" method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/position"
       data-page="{{ saved_page }}" data-note="{{ saved_note if saved_note is not none else '' }}">
   {{ csrf_field() }}
   <input type="hidden" name="revision" value="{{ score.active_revision }}">
@@ -27,7 +27,8 @@
 <header>
   <a id="library" href="/#piece-{{ piece.id }}" aria-label="Back to library">← {{ brand }}</a>
   <h1>{{ piece.title }}</h1>
-  <a href="/scores/{{ piece.id }}/file/{{ score.id }}/original" download>Original</a>
+  <a href="/scores/{{ piece.id }}/edit">Files &amp; details</a>
+  <a href="/scores/{{ piece.id }}/files/{{ score.id }}/download" download>Original</a>
 </header>
 {% endif %}
 <nav aria-label="Score controls">
@@ -45,7 +46,7 @@
   <button id="practice" aria-expanded="false" aria-controls="practice-tools">Practice</button>
   <button id="full">Full screen</button>
   {% if not catalog_id and score.status == "PDF" %}
-  <a href="/scores/{{ piece.id }}/file/{{ score.id }}/preview" target="_blank" rel="noopener">Open PDF ↗</a>
+  <a href="/scores/{{ piece.id }}/files/{{ score.id }}/preview" target="_blank" rel="noopener">Open PDF ↗</a>
   {% else %}
   <button id="print" disabled>Print</button>
   {% endif %}
@@ -57,7 +58,7 @@
 </nav>
 {% if not catalog_id and (editable or history) %}
 <section id="editor" hidden>
-  <form method="post" action="/scores/{{ piece.id }}/file/{{ score.id }}/revisions">
+  <form method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/revisions">
     {{ csrf_field() }}
     <label>Version
       <select name="parent">
@@ -68,10 +69,11 @@
       </select>
     </label>
     <button name="operation" value="select">Open</button>
-    <a href="/scores/{{ piece.id }}/file/{{ score.id }}/revisions/{{ score.active_revision }}" download>Export MusicXML</a>
+    {% if score.active_revision %}<a href="/scores/{{ piece.id }}/arrangements/{{ score.active_revision }}">Link to v{{ score.active_revision }}</a>{% endif %}
+    <a href="/scores/{{ piece.id }}/files/{{ score.id }}/revisions/{{ score.active_revision }}" download>Export MusicXML</a>
   </form>
   {% if editable %}
-  <form method="post" action="/scores/{{ piece.id }}/file/{{ score.id }}/revisions">
+  <form method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/revisions">
     {{ csrf_field() }}
     <input type="hidden" name="parent" value="{{ score.active_revision }}">
     <label>Transpose
@@ -83,7 +85,7 @@
     </label>
     <button name="operation" value="transpose">Save new version</button>
   </form>
-  <form method="post" action="/scores/{{ piece.id }}/file/{{ score.id }}/revisions" id="pitch">
+  <form method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/revisions" id="pitch">
     {{ csrf_field() }}
     <input type="hidden" name="parent" value="{{ score.active_revision }}">
     <input type="hidden" name="note">

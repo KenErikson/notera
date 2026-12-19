@@ -4,14 +4,14 @@
 {% endblock %}
 {% block content %}
 <div class="row heading">
-  <h1>My scores</h1>
+  {% if editing %}<h1>Score settings</h1><a href="/">My scores</a>{% else %}<h1>My scores</h1>{% endif %}
   <div class="actions">
-    <a href="#discover" id="browse">Public scores</a>
+    {% if not editing %}<a href="#discover" id="browse">Public scores</a>{% endif %}
     <button id="upload-toggle" aria-controls="upload">+ Upload</button>
   </div>
 </div>
 {% if errors %}<p role="alert">Check your entry. {{ error("tags") }} {{ error("score") }} {{ error("title") }}</p>{% endif %}
-{% if not primary and not q and not tag %}
+{% if not editing and not primary and not q and not tag %}
 <p>Start with a <a href="/demo">four-bar practice piece</a>, browse public scores or upload your own.</p>
 {% endif %}
 <div id="drop-score" hidden>Drop files here to create one score per file <small>PDF or MusicXML · up to 10 MiB each</small></div>
@@ -21,7 +21,7 @@
   <ul id="batch-errors"></ul>
   <a href="/" hidden>Return to library</a>
 </dialog>
-<article id="upload" {% if primary and not errors %}hidden{% endif %}>
+<article id="upload" {% if editing or (primary and not errors) %}hidden{% endif %}>
   <form method="post" action="/scores" enctype="multipart/form-data">
     {{ csrf_field() }}
     <label>PDF or MusicXML · up to 10 MiB each
@@ -160,12 +160,13 @@ document.addEventListener("drop", event => {
   input.form.requestSubmit();
 });
 </script>
+{% if not editing %}
 {% if recent and not q and not tag %}
 <section aria-label="Recent scores">
   <h2>Recent</h2>
   <div class="recent">
     {% for item in recent %}
-    <a data-piece="#piece-{{ item.id }}" href="{% if primary[item.id|string] %}/scores/{{ item.id }}/file/{{ primary[item.id|string] }}{% else %}#piece-{{ item.id }}{% endif %}">{{ item.title }}</a>
+    <a data-piece="#piece-{{ item.id }}" href="{% if primary[item.id|string] %}/scores/{{ item.id }}{% else %}/scores/{{ item.id }}/edit{% endif %}">{{ item.title }}</a>
     {% endfor %}
   </div>
 </section>
@@ -190,16 +191,18 @@ document.addEventListener("drop", event => {
   {% endfor %}
 </nav>
 {% endif %}
+{% endif %}
 {% for piece in pieces %}
 <article id="piece-{{ piece.id }}">
   <div class="row">
     <h2>{{ piece.title }}</h2>
     {% if primary[piece.id|string] %}
-    <a class="open-score" href="/scores/{{ piece.id }}/file/{{ primary[piece.id|string] }}">Open score →</a>
+    <a class="open-score" href="/scores/{{ piece.id }}">Open score →</a>
     {% endif %}
   </div>
   {% if piece.tags %}<small>{{ piece.tags }}</small>{% endif %}
-  <details><summary>Files &amp; details</summary>
+  <details{% if editing %} open{% endif %}><summary>Files &amp; details</summary>
+    {% if not editing %}<a href="/scores/{{ piece.id }}/edit">Score settings</a>{% endif %}
     <form method="post" action="/pieces/{{ piece.id }}">
       {{ csrf_field() }}
       <label>Title<input name="title" maxlength="200" value="{{ piece.title }}" required></label>
@@ -216,14 +219,14 @@ document.addEventListener("drop", event => {
     </form>
   <ul>
     {% for score in scores[piece.id|string]|default([]) %}
-    <li class="row"><a href="/scores/{{ piece.id }}/file/{{ score.id }}/original" download>{{ score.filename }}</a>
+    <li class="row"><a href="/scores/{{ piece.id }}/files/{{ score.id }}/download" download>{{ score.filename }}</a>
       {% if score.status in ["PDF","MusicXML"] %}
-      <a href="/scores/{{ piece.id }}/file/{{ score.id }}">Open {{ score.status }}</a>
+      <a href="/scores/{{ piece.id }}/files/{{ score.id }}">Open {{ score.status }}</a>
       {% endif %}
       {% if score.status == "PDF" %}
-      <a href="/scores/{{ piece.id }}/file/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>
+      <a href="/scores/{{ piece.id }}/files/{{ score.id }}/preview" target="_blank" rel="noopener noreferrer" aria-label="View {{ score.filename }} in a new tab">View PDF ↗</a>
       {% else %}<small>{{ score.status }}</small>{% endif %}
-      <form method="post" action="/scores/{{ piece.id }}/file/{{ score.id }}/delete" data-confirm="Delete only “{{ score.filename }}”? The score will stay in your library.">
+      <form method="post" action="/scores/{{ piece.id }}/files/{{ score.id }}/delete" data-confirm="Delete only “{{ score.filename }}”? The score will stay in your library.">
         {{ csrf_field() }}<button class="delete" aria-label="Delete file {{ score.filename }}">Delete file</button>
       </form>
     </li>
@@ -239,6 +242,7 @@ document.addEventListener("submit", event => {
   const message = event.target.dataset.confirm;
   if (message && !window.confirm(message)) event.preventDefault();
 });
+{% if not editing %}
 const catalog = document.getElementById("discover");
 const catalogSearch = document.getElementById("catalog-search");
 async function showCatalog() {
@@ -256,6 +260,7 @@ async function showCatalog() {
 }
 window.addEventListener("hashchange", showCatalog);
 showCatalog();
+{% endif %}
 window.addEventListener("pageshow", event => {
   if (event.persisted) location.reload();
 });

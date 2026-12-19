@@ -75,15 +75,16 @@ fn routes(route: &mut Router) {
     route.get("/discover/{id}", discover);
     route.get("/demo", demo);
     route.post("/scores", upload_new);
+    route.get("/scores/{piece}/edit", settings);
     route.post("/pieces", add_piece);
     route.post("/pieces/{id}", edit_piece);
     route.post("/pieces/{id}/delete", delete_piece);
-    route.post("/scores/{piece}/file/{id}/delete", delete_file);
+    route.post("/scores/{piece}/files/{id}/delete", delete_file);
     route.post("/pieces/{id}/scores", upload);
     revisions::routes(route);
-    route.get("/scores/{piece}/file/{id}/original", download);
-    route.get("/scores/{piece}/file/{id}/recognition", recognition);
-    route.get("/scores/{piece}/file/{id}/preview", preview_pdf);
+    route.get("/scores/{piece}/files/{id}/download", download);
+    route.get("/scores/{piece}/files/{id}/recognition", recognition);
+    route.get("/scores/{piece}/files/{id}/preview", preview_pdf);
 }
 
 fn trusted_login_peer(addr: SocketAddr, headers: &HeaderMap, networks: &str, url: &str) -> bool {
@@ -166,6 +167,50 @@ struct Search {
     tag: String,
 }
 
+fn preferred_file<'a>(
+    piece: &Piece,
+    files: &'a [Score],
+    format: Option<&str>,
+) -> Option<&'a Score> {
+    files
+        .iter()
+        .filter(|file| matches!(file.status.as_str(), "MusicXML" | "PDF"))
+        .filter(|file| format.is_none_or(|name| file.status == name))
+        .max_by_key(|file| {
+            (
+                Some(file.id) == piece.last_score_id,
+                file.status == "MusicXML",
+                file.id,
+            )
+        })
+}
+
+async fn settings(user: Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<View> {
+    let piece = owned_piece(user.id, id).await?;
+    let files = piece_files(&piece).await?;
+    Ok(settings_view(piece, files))
+}
+
+async fn piece_files(piece: &Piece) -> laravel::Result<Vec<Score>> {
+    Score::query()
+        .filter(Score::piece_id.eq(piece.id) & Score::user_id.eq(piece.user_id))
+        .order_by(Score::id.desc())
+        .get()
+        .await
+}
+
+fn settings_view(piece: Piece, files: Vec<Score>) -> View {
+    let mut primary = std::collections::BTreeMap::new();
+    if let Some(file) = preferred_file(&piece, &files, None) {
+        primary.insert(piece.id, file.id);
+    }
+    let scores = std::collections::BTreeMap::from([(piece.id, files)]);
+    view(
+        "library",
+        data! { editing => true, pieces => vec![piece], scores, primary },
+    )
+}
+
 async fn library(user: Authenticated<User>, Query(search): Query<Search>) -> laravel::Result<View> {
     let q = search.q.trim().to_lowercase();
     let mut pieces = Piece::query()
@@ -213,18 +258,7 @@ async fn library(user: Authenticated<User>, Query(search): Query<Search>) -> lar
                     .iter()
                     .any(|file| file.filename.to_lowercase().contains(term))
         });
-        if matches
-            && let Some(file) = files
-                .iter()
-                .filter(|file| matches!(file.status.as_str(), "MusicXML" | "PDF"))
-                .max_by_key(|file| {
-                    (
-                        Some(file.id) == p.last_score_id,
-                        file.status == "MusicXML",
-                        file.id,
-                    )
-                })
-        {
+        if matches && let Some(file) = preferred_file(p, files, None) {
             primary.insert(p.id, file.id);
         }
         matches
@@ -473,9 +507,7 @@ async fn save_score(
             if batch {
                 return Ok(Redirect::to("/"));
             }
-            Ok(Redirect::to(format!(
-                "/scores/{id}/file/{score_id}?recognizing=1"
-            )))
+            Ok(Redirect::to(format!("/scores/{id}?recognizing=1")))
         }
         Ok((id, _)) if piece_id.is_none() => Ok(Redirect::to(format!("/#piece-{id}"))),
         Ok(_) => Ok(Redirect::to("/")),
@@ -549,7 +581,7 @@ async fn download(
     Params((piece_id, id)): Params<(u64, u64)>,
 ) -> laravel::Result<FileResponse> {
     let score = revisions::attachment(user.id, piece_id, id).await?;
-    mark_recent(user.id, score.piece_id, Some(score.id)).await?;
+    mark_recent(user.id, score.piece_id, None).await?;
     Ok(storage::disk("local")?
         .download(&score.path)?
         .content_type("application/octet-stream")
